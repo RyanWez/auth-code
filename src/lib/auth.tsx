@@ -105,7 +105,10 @@ function decodeAccessTokenIssuedAtMs(token: string | undefined): number | null {
     }
 }
 
-async function fetchProfileAccess(userId: string): Promise<ProfileCheckResult | null> {
+async function fetchProfileAccess(userId: string): Promise<{
+    profile: ProfileCheckResult | null;
+    queryError: string | null;
+}> {
     try {
         const { data, error } = await supabase
             .from('profiles')
@@ -113,21 +116,33 @@ async function fetchProfileAccess(userId: string): Promise<ProfileCheckResult | 
             .eq('id', userId)
             .maybeSingle();
 
-        if (error || !data || !isValidRole(data.role)) {
-            return null;
+        if (error) {
+            console.error('[Auth Vault] Profile query failed:', error.code, error.message, error.details);
+            return { profile: null, queryError: error.message };
+        }
+
+        if (!data || !isValidRole(data.role)) {
+            return { profile: null, queryError: null };
         }
 
         const status: AccountStatus =
             data.status === 'disabled' || data.status === 'banned' ? data.status : 'active';
 
         return {
-            role: data.role,
-            status,
-            status_reason: typeof data.status_reason === 'string' ? data.status_reason : null,
-            force_logout_after: typeof data.force_logout_after === 'string' ? data.force_logout_after : null,
+            profile: {
+                role: data.role,
+                status,
+                status_reason: typeof data.status_reason === 'string' ? data.status_reason : null,
+                force_logout_after: typeof data.force_logout_after === 'string' ? data.force_logout_after : null,
+            },
+            queryError: null,
         };
-    } catch {
-        return null;
+    } catch (err) {
+        console.error('[Auth Vault] Profile query exception:', err);
+        return {
+            profile: null,
+            queryError: err instanceof Error ? err.message : 'Profile lookup failed',
+        };
     }
 }
 
@@ -198,6 +213,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const [vaultRefreshTick, setVaultRefreshTick] = useState(0);
     const [revocationNotice, setRevocationNotice] = useState<RevocationNotice | null>(null);
     const tokenIssuedAtRef = useRef<number | null>(null);
+    const loginInProgressRef = useRef(false);
 
     const clearRevocationNotice = useCallback(() => {
         setRevocationNotice(null);
@@ -234,11 +250,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         const verifyAndSyncUser = async () => {
             try {
-                const [{ data: userData, error: userErr }, { data: sessionData }] = await Promise.all([
-                    supabase.auth.getUser(),
-                    supabase.auth.getSession(),
-                ]);
+                // Sequential calls avoid lock contention across auth storage reads
+                const { data: sessionData } = await supabase.auth.getSession();
+                if (!mounted) return;
 
+                if (!sessionData.session) {
+                    setLoading(false);
+                    return;
+                }
+
+                const { data: userData, error: userErr } = await supabase.auth.getUser();
                 if (!mounted) return;
 
                 if (userErr || !userData.user) {
@@ -247,11 +268,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                     return;
                 }
 
-                const issuedAtMs = decodeAccessTokenIssuedAtMs(sessionData.session?.access_token);
+                const issuedAtMs = decodeAccessTokenIssuedAtMs(sessionData.session.access_token);
                 tokenIssuedAtRef.current = issuedAtMs;
 
-                const profile = await fetchProfileAccess(userData.user.id);
+                const { profile, queryError } = await fetchProfileAccess(userData.user.id);
                 if (!mounted) return;
+
+                if (queryError) {
+                    await handleSessionRevoked('unauthorized', `Profile check failed: ${queryError}`);
+                    return;
+                }
 
                 const revoked = checkProfileRevocation(profile, issuedAtMs);
                 if (revoked) {
@@ -278,6 +304,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
             if (event === 'INITIAL_SESSION') return;
 
+            // Avoid duplicate profile fetch when login() is already validating the new session
+            if (event === 'SIGNED_IN' && loginInProgressRef.current) return;
+
             if (event === 'SIGNED_OUT' || !session?.user) {
                 clearAllLocalVaultData();
                 tokenIssuedAtRef.current = null;
@@ -292,9 +321,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             tokenIssuedAtRef.current = nextIssuedAtMs;
 
             setTimeout(async () => {
-                if (!mounted) return;
-                const profile = await fetchProfileAccess(nextUser.id);
-                if (!mounted) return;
+                if (!mounted || loginInProgressRef.current) return;
+                const { profile, queryError } = await fetchProfileAccess(nextUser.id);
+                if (!mounted || loginInProgressRef.current) return;
+
+                if (queryError) {
+                    await handleSessionRevoked('unauthorized', `Profile check failed: ${queryError}`);
+                    return;
+                }
 
                 const revoked = checkProfileRevocation(profile, nextIssuedAtMs);
                 if (revoked) {
@@ -381,39 +415,49 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         async (email: string, password: string): Promise<string | null> => {
             clearAllLocalVaultData();
             setRevocationNotice(null);
+            loginInProgressRef.current = true;
 
-            const normalizedEmail = email.trim().toLowerCase();
-            const { data, error } = await supabase.auth.signInWithPassword({
-                email: normalizedEmail,
-                password,
-            });
+            try {
+                const normalizedEmail = email.trim().toLowerCase();
+                const { data, error } = await supabase.auth.signInWithPassword({
+                    email: normalizedEmail,
+                    password,
+                });
 
-            if (error) {
-                if (/banned/i.test(error.message)) {
-                    return 'This account has been disabled or banned by an administrator.';
+                if (error) {
+                    if (/banned/i.test(error.message)) {
+                        return 'This account has been disabled or banned by an administrator.';
+                    }
+                    return error.message;
                 }
-                return error.message;
+                if (!data.user) return 'Authentication failed';
+
+                const issuedAtMs = decodeAccessTokenIssuedAtMs(data.session?.access_token);
+                tokenIssuedAtRef.current = issuedAtMs;
+
+                const { profile, queryError } = await fetchProfileAccess(data.user.id);
+                if (queryError) {
+                    await resetSessionState(true);
+                    return `Profile lookup failed: ${queryError}`;
+                }
+
+                const revoked = checkProfileRevocation(profile, issuedAtMs);
+                if (revoked) {
+                    await resetSessionState(true);
+                    return revoked.message;
+                }
+
+                if (!profile) {
+                    await resetSessionState(true);
+                    return 'Your account is not authorized to access Auth Vault. Contact an administrator.';
+                }
+
+                setUser(data.user);
+                setRole(profile.role);
+                return null;
+            } finally {
+                loginInProgressRef.current = false;
             }
-            if (!data.user) return 'Authentication failed';
-
-            const issuedAtMs = decodeAccessTokenIssuedAtMs(data.session?.access_token);
-            tokenIssuedAtRef.current = issuedAtMs;
-
-            const profile = await fetchProfileAccess(data.user.id);
-            const revoked = checkProfileRevocation(profile, issuedAtMs);
-            if (revoked) {
-                await resetSessionState(true);
-                return revoked.message;
-            }
-
-            if (!profile) {
-                await resetSessionState(true);
-                return 'Your account is not authorized to access Auth Vault. Contact an administrator.';
-            }
-
-            setUser(data.user);
-            setRole(profile.role);
-            return null;
         },
         [resetSessionState]
     );

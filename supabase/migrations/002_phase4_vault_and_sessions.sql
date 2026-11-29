@@ -175,3 +175,10 @@ BEGIN
     RETURN NULL;
 END;
 $$;
+
+-- 8. Explicit table & schema GRANTs for `authenticated` (ensures zero 403 errors on new Supabase projects)
+GRANT USAGE ON SCHEMA public TO authenticated;
+GRANT SELECT, UPDATE, DELETE ON TABLE public.profiles TO authenticated;
+GRANT SELECT ON TABLE public.user_sessions TO authenticated;
+REVOKE ALL ON TABLE public.shared_accounts FROM anon, authenticated;
+

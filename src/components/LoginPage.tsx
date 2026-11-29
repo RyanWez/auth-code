@@ -46,7 +46,7 @@ export default function LoginPage() {
                 </div>
 
                 {/* Instant Revocation Banner (Kick / Disable / Ban via SSE) */}
-                {revocationNotice && (
+                {revocationNotice && revocationNotice.message !== error && (
                     <div
                         className={`mb-4 flex items-start gap-2.5 rounded-xl px-4 py-3 border text-sm animate-fade-in ${
                             revocationNotice.reason === 'banned' || revocationNotice.reason === 'deleted'
@@ -121,7 +121,7 @@ export default function LoginPage() {
                         <button
                             type="submit"
                             disabled={loading}
-                            className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 disabled:bg-indigo-600/50 disabled:cursor-not-allowed text-white text-sm font-semibold rounded-xl transition-all shadow-lg shadow-indigo-600/20 hover:shadow-indigo-600/30 flex items-center justify-center gap-2"
+                            className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-600/50 disabled:cursor-not-allowed text-white text-sm font-semibold rounded-xl transition-all flex items-center justify-center gap-2"
                         >
                             {loading ? (
                                 <>
