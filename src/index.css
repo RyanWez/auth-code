@@ -5,16 +5,57 @@
   --font-mono: 'JetBrains Mono', 'SF Mono', 'Fira Code', ui-monospace, monospace;
 }
 
+:root {
+  color-scheme: dark;
+  --scrollbar-thumb: #334155;
+  --scrollbar-track: transparent;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  scroll-padding-top: calc(10rem + env(safe-area-inset-top, 0px));
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  scrollbar-width: thin;
+}
+
 body {
-  background: #06060e;
-  min-height: 100vh;
+  background: #06080f;
+  min-height: 100dvh;
   margin: 0;
   font-family: var(--font-sans);
+  overflow-wrap: break-word;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 #root {
-  min-width: 400px;
-  min-height: 600px;
+  width: 100%;
+  min-height: 100dvh;
+}
+
+/* Prevent double-tap zoom on interactive controls on mobile */
+button,
+a,
+input,
+select,
+textarea {
+  touch-action: manipulation;
+}
+
+/* Prevent iOS Safari auto-zoom when focusing inputs (<16px triggers viewport zoom) */
+@media (pointer: coarse), (max-width: 768px) {
+  input,
+  textarea,
+  select {
+    font-size: 1rem;
+  }
+}
+
+/* Keep short headings balanced and body copy readable */
+h1,
+h2,
+h3 {
+  text-wrap: balance;
 }
 
 @keyframes fadeInUp {
@@ -97,22 +138,29 @@ body {
   animation: toastIn 0.3s ease-out both;
 }
 
-/* Custom scrollbar */
-::-webkit-scrollbar {
-  width: 6px;
-}
+/* Legacy scrollbar fallback for WebKit/Blink browsers without scrollbar-color */
+@supports not (scrollbar-color: auto) {
+  html {
+    scrollbar-width: auto;
+  }
 
-::-webkit-scrollbar-track {
-  background: transparent;
-}
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
 
-::-webkit-scrollbar-thumb {
-  background: #1e293b;
-  border-radius: 3px;
-}
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
 
-::-webkit-scrollbar-thumb:hover {
-  background: #334155;
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 3px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #475569;
+  }
 }
 
 /* Drag-drop zone */

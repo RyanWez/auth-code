@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
-import jsQR from 'jsqr';
 import { Camera, Upload, Link, X, AlertCircle, Loader2 } from 'lucide-react';
 import { parseMigrationUrl, parseOtpauthUrl, type NewAccount } from '../lib/migration';
+import { decodeQrFromImageData, decodeQrFromImageFile } from '../lib/qrDecoder';
 
 type ScanMode = 'upload' | 'camera' | 'paste';
 
@@ -52,18 +52,6 @@ export default function Scanner({ onImport, onClose }: ScannerProps) {
     }
   }, [onImport]);
 
-  // Scan image data for QR codes
-  const scanImageData = useCallback((imageData: ImageData): boolean => {
-    const code = jsQR(imageData.data, imageData.width, imageData.height, {
-      inversionAttempts: 'attemptBoth',
-    });
-    if (code && code.data) {
-      processQrData(code.data);
-      return true;
-    }
-    return false;
-  }, [processQrData]);
-
   // ── Camera Scanning ──────────────────────────────────────────────────────
 
   useEffect(() => {
@@ -71,11 +59,12 @@ export default function Scanner({ onImport, onClose }: ScannerProps) {
 
     let animFrameId: number;
     let mounted = true;
+    let decodingFrame = false;
 
     const startCamera = async () => {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } },
+          video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
         });
 
         if (!mounted) {
@@ -98,7 +87,7 @@ export default function Scanner({ onImport, onClose }: ScannerProps) {
             const canvas = canvasRef.current;
             const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
-            if (!ctx || video.readyState !== video.HAVE_ENOUGH_DATA) {
+            if (!ctx || video.readyState !== video.HAVE_ENOUGH_DATA || decodingFrame) {
               animFrameId = requestAnimationFrame(scanFrame);
               return;
             }
@@ -108,11 +97,25 @@ export default function Scanner({ onImport, onClose }: ScannerProps) {
             ctx.drawImage(video, 0, 0);
 
             const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-            const found = scanImageData(imageData);
+            decodingFrame = true;
 
-            if (!found) {
-              animFrameId = requestAnimationFrame(scanFrame);
-            }
+            void decodeQrFromImageData(imageData)
+              .then((decoded) => {
+                decodingFrame = false;
+                if (!mounted || !scanningRef.current) return;
+                if (decoded) {
+                  scanningRef.current = false;
+                  processQrData(decoded);
+                } else {
+                  animFrameId = requestAnimationFrame(scanFrame);
+                }
+              })
+              .catch(() => {
+                decodingFrame = false;
+                if (mounted && scanningRef.current) {
+                  animFrameId = requestAnimationFrame(scanFrame);
+                }
+              });
           };
 
           animFrameId = requestAnimationFrame(scanFrame);
@@ -136,11 +139,11 @@ export default function Scanner({ onImport, onClose }: ScannerProps) {
       }
       setCameraActive(false);
     };
-  }, [mode, scanImageData]);
+  }, [mode, processQrData]);
 
   // ── Image Upload ─────────────────────────────────────────────────────────
 
-  const handleImageFile = (file: File) => {
+  const handleImageFile = async (file: File) => {
     if (!file.type.startsWith('image/')) {
       setError('Please select an image file');
       return;
@@ -149,34 +152,18 @@ export default function Scanner({ onImport, onClose }: ScannerProps) {
     setError(null);
     setProcessing(true);
 
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        canvas.width = img.width;
-        canvas.height = img.height;
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        if (!ctx) {
-          setError('Failed to process image');
-          setProcessing(false);
-          return;
-        }
-        ctx.drawImage(img, 0, 0);
-        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const found = scanImageData(imageData);
-        if (!found) {
-          setError('No QR code found in image. Make sure the QR code is clearly visible.');
-          setProcessing(false);
-        }
-      };
-      img.onerror = () => {
-        setError('Failed to load image');
+    try {
+      const decoded = await decodeQrFromImageFile(file);
+      if (decoded) {
+        processQrData(decoded);
+      } else {
+        setError('No QR code found in image. Make sure the QR code is clearly visible.');
         setProcessing(false);
-      };
-      img.src = e.target?.result as string;
-    };
-    reader.readAsDataURL(file);
+      }
+    } catch {
+      setError('Failed to process image');
+      setProcessing(false);
+    }
   };
 
   // ── Drag & Drop ──────────────────────────────────────────────────────────
@@ -267,11 +254,15 @@ export default function Scanner({ onImport, onClose }: ScannerProps) {
                 }`}
               >
                 <div className="w-14 h-14 rounded-full bg-indigo-500/10 flex items-center justify-center">
-                  <Upload size={24} className="text-indigo-400" />
+                  {processing ? (
+                    <Loader2 size={24} className="text-indigo-400 animate-spin" />
+                  ) : (
+                    <Upload size={24} className="text-indigo-400" />
+                  )}
                 </div>
                 <div className="text-center">
                   <p className="text-sm font-medium text-gray-300">
-                    Drop QR code image here or click to browse
+                    {processing ? 'Scanning QR code...' : 'Drop QR code image here or click to browse'}
                   </p>
                   <p className="text-xs text-gray-500 mt-1">
                     Supports PNG, JPG, and other image formats
@@ -285,7 +276,8 @@ export default function Scanner({ onImport, onClose }: ScannerProps) {
                 className="hidden"
                 onChange={e => {
                   const file = e.target.files?.[0];
-                  if (file) handleImageFile(file);
+                  e.target.value = '';
+                  if (file) void handleImageFile(file);
                 }}
               />
             </div>

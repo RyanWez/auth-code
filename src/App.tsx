@@ -794,7 +794,7 @@ export default function App() {
     <div className="min-h-screen bg-[#06080f] text-white">
       <div className={`relative mx-auto px-4 pb-10 ${isSuperAdmin ? 'max-w-xl' : 'max-w-lg'}`}>
         {/* Sticky Header Section */}
-        <div className="sticky top-0 z-20 bg-[#06080f] pt-6 pb-2">
+        <div className="sticky top-0 z-20 bg-[#06080f] pt-[max(1.5rem,env(safe-area-inset-top))] pb-2">
           {/* Header */}
           <header className="mb-4">
             <div className="flex items-center justify-between gap-2 mb-1">
