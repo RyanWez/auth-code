@@ -32,15 +32,31 @@ Deno.serve(async (req: Request) => {
   // Record current IP & activity in background (non-blocking)
   recordUserSession(serviceClient, caller.id, ip, userAgent, true);
 
-  const { data, error } = await serviceClient
+  const { data: rows, error } = await serviceClient
     .from('shared_accounts')
-    .select('accounts_data, updated_at')
-    .eq('id', 'global')
-    .maybeSingle();
+    .select('id, accounts_data, updated_at')
+    .in('id', ['global', 'app_theme_settings']);
 
   if (error) {
     console.error('[vault-codes] Failed to read shared_accounts:', error.message);
     return jsonResponse({ error: 'Failed to load vault data' }, 500, corsHeaders);
+  }
+
+  const data = rows?.find((r) => r.id === 'global') ?? null;
+  const themeRow = rows?.find((r) => r.id === 'app_theme_settings') ?? null;
+  let themeSettings: { background: string; intensity: string } | null = null;
+  if (themeRow?.accounts_data) {
+    try {
+      const parsed = JSON.parse(themeRow.accounts_data);
+      if (parsed && typeof parsed.background === 'string') {
+        themeSettings = {
+          background: parsed.background,
+          intensity: typeof parsed.intensity === 'string' ? parsed.intensity : 'subtle',
+        };
+      }
+    } catch {
+      themeSettings = null;
+    }
   }
 
   if (!data?.accounts_data) {
@@ -49,6 +65,7 @@ Deno.serve(async (req: Request) => {
         serverTime: Date.now(),
         updatedAt: null,
         accounts: [],
+        themeSettings,
       },
       200,
       corsHeaders
@@ -107,6 +124,7 @@ Deno.serve(async (req: Request) => {
       serverTime: nowMs,
       updatedAt: data.updated_at,
       accounts: safeAccounts,
+      themeSettings,
     },
     200,
     corsHeaders

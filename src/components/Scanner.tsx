@@ -205,30 +205,40 @@ export default function Scanner({ onImport, onClose }: ScannerProps) {
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-fade-in"
-         style={{ background: 'rgba(0,0,0,0.8)', backdropFilter: 'blur(8px)' }}>
-      <div className="w-full max-w-md bg-[#0f1019] border border-gray-800/60 rounded-2xl shadow-2xl animate-slide-up overflow-hidden">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-fade-in bg-black/70 backdrop-blur-md"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Import Accounts"
+        className="w-full max-w-md bg-[#0a0f1c]/95 backdrop-blur-2xl border border-white/[0.09] rounded-2xl shadow-2xl animate-slide-up overflow-hidden"
+      >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-gray-800/60">
-          <h2 className="text-lg font-semibold text-white">Import Accounts</h2>
+        <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.07]">
+          <h2 className="text-base font-semibold text-white">Import Accounts</h2>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-gray-800/60 transition-colors"
+            aria-label="Close import modal"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] transition-colors"
           >
-            <X size={20} />
+            <X size={18} />
           </button>
         </div>
 
         {/* Tabs */}
-        <div className="flex border-b border-gray-800/60">
+        <div className="flex border-b border-white/[0.07]">
           {tabs.map(tab => (
             <button
               key={tab.id}
+              type="button"
               onClick={() => { setMode(tab.id); setError(null); setProcessing(false); }}
               className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 text-sm font-medium transition-colors ${
                 mode === tab.id
-                  ? 'text-indigo-400 border-b-2 border-indigo-500 bg-indigo-500/5'
-                  : 'text-gray-500 hover:text-gray-300'
+                  ? 'text-emerald-300 border-b-2 border-emerald-400 bg-emerald-500/[0.06]'
+                  : 'text-slate-400 hover:text-slate-200'
               }`}
             >
               {tab.icon}

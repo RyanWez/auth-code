@@ -176,9 +176,12 @@ BEGIN
 END;
 $$;
 
--- 8. Explicit table & schema GRANTs for `authenticated` (ensures zero 403 errors on new Supabase projects)
-GRANT USAGE ON SCHEMA public TO authenticated;
+-- 8. Explicit table & schema GRANTs for `authenticated` and `service_role` (ensures zero 403/500 errors on new Supabase projects)
+GRANT USAGE ON SCHEMA public TO authenticated, service_role;
 GRANT SELECT, UPDATE, DELETE ON TABLE public.profiles TO authenticated;
 GRANT SELECT ON TABLE public.user_sessions TO authenticated;
 REVOKE ALL ON TABLE public.shared_accounts FROM anon, authenticated;
+GRANT ALL ON TABLE public.profiles TO service_role;
+GRANT ALL ON TABLE public.user_sessions TO service_role;
+GRANT ALL ON TABLE public.shared_accounts TO service_role;
 

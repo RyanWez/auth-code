@@ -34,22 +34,28 @@ export default function ExportModal({ account, uri, onClose }: ExportModalProps)
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-fade-in"
-      style={{ background: 'rgba(0,0,0,0.8)', backdropFilter: 'blur(8px)' }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-fade-in bg-black/70 backdrop-blur-md"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
-      <div className="w-full max-w-sm bg-[#0f1019] border border-gray-800/60 rounded-2xl shadow-2xl animate-slide-up overflow-hidden">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Export Account"
+        className="w-full max-w-sm bg-[#0a0f1c]/95 backdrop-blur-2xl border border-white/[0.09] rounded-2xl shadow-2xl animate-slide-up overflow-hidden"
+      >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-gray-800/60">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.07]">
           <div className="flex items-center gap-2.5">
-            <QrCode size={20} className="text-emerald-400" />
-            <h2 className="text-lg font-semibold text-white">Export Account</h2>
+            <QrCode size={18} className="text-emerald-400" />
+            <h2 className="text-base font-semibold text-white">Export Account</h2>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-gray-800/60 transition-colors"
+            aria-label="Close export modal"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] transition-colors"
           >
-            <X size={20} />
+            <X size={18} />
           </button>
         </div>
 

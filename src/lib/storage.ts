@@ -11,6 +11,7 @@
 import type { NewAccount } from './migration';
 import { supabase } from './supabase';
 import type { RevocationReason } from './sessionStream';
+import { sanitizeThemeSettings, type VaultThemeSettings } from './themeSettings';
 
 export interface VaultAccountCode {
   id: string;
@@ -32,6 +33,14 @@ export interface RevokedErrorInfo {
 export interface FetchVaultCodesResult {
   accounts: VaultAccountCode[];
   serverTime: number;
+  themeSettings?: VaultThemeSettings;
+  error: string | null;
+  revoked?: RevokedErrorInfo;
+}
+
+export interface UpdateThemeSettingsResult {
+  ok: boolean;
+  unsupportedOnServer?: boolean;
   error: string | null;
   revoked?: RevokedErrorInfo;
 }
@@ -128,8 +137,33 @@ export async function fetchVaultCodes(): Promise<FetchVaultCodesResult> {
   return {
     accounts: Array.isArray(data?.accounts) ? (data.accounts as VaultAccountCode[]) : [],
     serverTime: typeof data?.serverTime === 'number' ? data.serverTime : Date.now(),
+    themeSettings: data?.themeSettings ? sanitizeThemeSettings(data.themeSettings) : undefined,
     error: null,
   };
+}
+
+/**
+ * Super Admin: Persist global background & theme settings server-side so all users sync live.
+ */
+export async function updateVaultThemeSettings(
+  themeSettings: VaultThemeSettings
+): Promise<UpdateThemeSettingsResult> {
+  const { error } = await supabase.functions.invoke('vault-admin', {
+    body: { action: 'update_theme_settings', themeSettings },
+  });
+
+  if (error) {
+    const parsed = await parseEdgeError(error, 'Failed to save theme settings');
+    const unsupportedOnServer = /unsupported action/i.test(parsed.message);
+    return {
+      ok: false,
+      unsupportedOnServer,
+      error: parsed.message,
+      revoked: parsed.revoked,
+    };
+  }
+
+  return { ok: true, error: null };
 }
 
 /**

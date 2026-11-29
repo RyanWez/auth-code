@@ -36,14 +36,16 @@ Deno.serve(async (req: Request) => {
   // Mark user online and record IP immediately on SSE connect
   await recordUserSession(serviceClient, caller.id, ip, userAgent, true);
 
-  // Capture initial vault version timestamp so we can push `vault_updated` events
-  const { data: initialVault } = await serviceClient
+  // Capture initial vault & theme version timestamps so we can push live updates
+  const { data: initialRows } = await serviceClient
     .from('shared_accounts')
-    .select('updated_at')
-    .eq('id', 'global')
-    .maybeSingle();
+    .select('id, updated_at')
+    .in('id', ['global', 'app_theme_settings']);
 
-  let lastVaultUpdatedAt: string | null = initialVault?.updated_at ?? null;
+  let lastVaultUpdatedAt: string | null =
+    initialRows?.find((r) => r.id === 'global')?.updated_at ?? null;
+  let lastThemeUpdatedAt: string | null =
+    initialRows?.find((r) => r.id === 'app_theme_settings')?.updated_at ?? null;
   let closed = false;
   let timerId: ReturnType<typeof setInterval> | null = null;
 
@@ -129,17 +131,37 @@ Deno.serve(async (req: Request) => {
             return;
           }
 
-          // 2. Check if vault accounts changed (metadata timestamp only — zero secrets!)
-          const { data: vaultMeta } = await serviceClient
+          // 2. Check if vault accounts or global theme settings changed (metadata timestamps only)
+          const { data: metaRows } = await serviceClient
             .from('shared_accounts')
-            .select('updated_at')
-            .eq('id', 'global')
-            .maybeSingle();
+            .select('id, updated_at')
+            .in('id', ['global', 'app_theme_settings']);
 
-          const nextUpdatedAt = vaultMeta?.updated_at ?? null;
+          const vaultRow = metaRows?.find((r) => r.id === 'global');
+          const nextUpdatedAt = vaultRow?.updated_at ?? null;
           if (nextUpdatedAt && nextUpdatedAt !== lastVaultUpdatedAt) {
             lastVaultUpdatedAt = nextUpdatedAt;
             send('vault_updated', { updatedAt: nextUpdatedAt });
+          }
+
+          const themeRow = metaRows?.find((r) => r.id === 'app_theme_settings');
+          const nextThemeUpdatedAt = themeRow?.updated_at ?? null;
+          if (nextThemeUpdatedAt && nextThemeUpdatedAt !== lastThemeUpdatedAt) {
+            lastThemeUpdatedAt = nextThemeUpdatedAt;
+            let themeSettings: Record<string, unknown> | null = null;
+            const { data: fullThemeRow } = await serviceClient
+              .from('shared_accounts')
+              .select('accounts_data')
+              .eq('id', 'app_theme_settings')
+              .maybeSingle();
+            if (typeof fullThemeRow?.accounts_data === 'string') {
+              try {
+                themeSettings = JSON.parse(fullThemeRow.accounts_data);
+              } catch {
+                themeSettings = null;
+              }
+            }
+            send('theme_updated', { updatedAt: nextThemeUpdatedAt, themeSettings });
           }
 
           // 3. Periodic heartbeat + refresh `last_seen_at`

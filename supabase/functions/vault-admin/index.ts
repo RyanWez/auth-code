@@ -12,6 +12,14 @@ import {
 } from '../_shared/crypto.ts';
 
 const BASE32_REGEX = /^[A-Z2-7]+=*$/;
+const VALID_BACKGROUNDS = new Set([
+  'none',
+  'cursor-ring-field',
+  'fireworks',
+  'formula-stream',
+  'frond-burst',
+]);
+const VALID_INTENSITIES = new Set(['subtle', 'balanced', 'vivid']);
 
 interface IncomingAccount {
   name?: unknown;
@@ -78,6 +86,7 @@ Deno.serve(async (req: Request) => {
     accounts?: unknown;
     accountId?: unknown;
     orderedIds?: unknown;
+    themeSettings?: unknown;
   };
   try {
     body = await req.json();
@@ -86,6 +95,47 @@ Deno.serve(async (req: Request) => {
   }
 
   const action = typeof body.action === 'string' ? body.action : '';
+
+  // Handle global Vault UI theme settings (stored unencrypted as JSON metadata under id='app_theme_settings')
+  if (action === 'update_theme_settings') {
+    const raw = body.themeSettings as Record<string, unknown> | undefined;
+    const background =
+      raw && typeof raw.background === 'string' && VALID_BACKGROUNDS.has(raw.background)
+        ? raw.background
+        : null;
+    const intensity =
+      raw && typeof raw.intensity === 'string' && VALID_INTENSITIES.has(raw.intensity)
+        ? raw.intensity
+        : 'subtle';
+
+    if (!background) {
+      return jsonResponse({ error: 'Invalid background preset' }, 400, corsHeaders);
+    }
+
+    const sanitizedSettings = { background, intensity };
+    const updatedAt = new Date().toISOString();
+    const { error: upsertError } = await serviceClient
+      .from('shared_accounts')
+      .upsert(
+        {
+          id: 'app_theme_settings',
+          accounts_data: JSON.stringify(sanitizedSettings),
+          updated_at: updatedAt,
+        },
+        { onConflict: 'id' }
+      );
+
+    if (upsertError) {
+      console.error('[vault-admin] Failed to save theme settings:', upsertError.message);
+      return jsonResponse({ error: 'Failed to save theme settings' }, 500, corsHeaders);
+    }
+
+    return jsonResponse(
+      { ok: true, themeSettings: sanitizedSettings, updatedAt },
+      200,
+      corsHeaders
+    );
+  }
 
   // Load existing stored accounts
   const { data: row, error: readError } = await serviceClient

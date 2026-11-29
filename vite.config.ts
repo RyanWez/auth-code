@@ -14,6 +14,17 @@ export default defineConfig({
   build: {
     modulePreload: false,
     chunkSizeWarningLimit: 700,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return;
+          if (id.includes("@supabase/")) return "vendor-supabase";
+          if (id.includes("motion") || id.includes("framer-motion")) return "vendor-motion";
+          if (id.includes("@dnd-kit/")) return "vendor-dnd";
+          if (id.includes("react-dom") || id.includes("/react/")) return "vendor-react";
+        },
+      },
+    },
   },
   resolve: {
     alias: {

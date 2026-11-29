@@ -10,6 +10,7 @@ import {
 import { supabase } from './supabase';
 import { clearAllLocalVaultData } from './storage';
 import { startSessionEventStream, type RevocationReason } from './sessionStream';
+import type { VaultThemeSettings } from './themeSettings';
 import type { User } from '@supabase/supabase-js';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -60,6 +61,7 @@ interface AuthState {
     loading: boolean;
     sseConnected: boolean;
     vaultRefreshTick: number;
+    liveThemeSettings: VaultThemeSettings | null;
     revocationNotice: RevocationNotice | null;
     clearRevocationNotice: () => void;
     handleSessionRevoked: (reason: RevocationReason, message: string) => Promise<void>;
@@ -211,6 +213,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const [loading, setLoading] = useState(true);
     const [sseConnected, setSseConnected] = useState(false);
     const [vaultRefreshTick, setVaultRefreshTick] = useState(0);
+    const [liveThemeSettings, setLiveThemeSettings] = useState<VaultThemeSettings | null>(null);
     const [revocationNotice, setRevocationNotice] = useState<RevocationNotice | null>(null);
     const tokenIssuedAtRef = useRef<number | null>(null);
     const loginInProgressRef = useRef(false);
@@ -361,6 +364,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             },
             onVaultUpdated: () => {
                 setVaultRefreshTick((tick) => tick + 1);
+            },
+            onThemeUpdated: (settings) => {
+                setLiveThemeSettings(settings);
             },
             onConnectionStateChange: (connected) => {
                 setSseConnected(connected);
@@ -569,6 +575,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 loading,
                 sseConnected,
                 vaultRefreshTick,
+                liveThemeSettings,
                 revocationNotice,
                 clearRevocationNotice,
                 handleSessionRevoked,

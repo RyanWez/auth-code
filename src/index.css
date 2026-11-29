@@ -168,3 +168,38 @@ h3 {
   border-color: #6366f1 !important;
   background: rgba(99, 102, 241, 0.08) !important;
 }
+
+/* Mouse spotlight hover glow (zero React re-renders via CSS custom props) */
+.vault-card-spotlight::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  background: radial-gradient(
+    260px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(16, 185, 129, 0.14),
+    rgba(6, 182, 212, 0.05) 45%,
+    transparent 75%
+  );
+}
+
+.vault-card-spotlight:hover::before,
+.vault-card-spotlight[data-copied]::before {
+  opacity: 1;
+}
+
+/* Reveal secondary card actions on hover/focus on pointer devices; keep visible on touch */
+@media (hover: hover) {
+  .card-hover-actions {
+    opacity: 0.35;
+    transition: opacity 0.18s ease;
+  }
+
+  .group:hover .card-hover-actions,
+  .group:focus-within .card-hover-actions {
+    opacity: 1;
+  }
+}

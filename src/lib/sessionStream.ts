@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { sanitizeThemeSettings, type VaultThemeSettings } from './themeSettings';
 
 export type RevocationReason = 'kicked' | 'disabled' | 'banned' | 'deleted' | 'unauthorized';
 
@@ -6,6 +7,7 @@ export interface SessionStreamCallbacks {
   onConnected?: (info: { ip: string; serverTime: number }) => void;
   onRevoked: (reason: RevocationReason, message: string) => void;
   onVaultUpdated?: (updatedAt: string) => void;
+  onThemeUpdated?: (settings: VaultThemeSettings) => void;
   onConnectionStateChange?: (connected: boolean) => void;
 }
 
@@ -65,6 +67,13 @@ export function startSessionEventStream(callbacks: SessionStreamCallbacks): () =
     if (eventName === 'vault_updated') {
       const updatedAt = typeof payload.updatedAt === 'string' ? payload.updatedAt : new Date().toISOString();
       callbacks.onVaultUpdated?.(updatedAt);
+      return false;
+    }
+
+    if (eventName === 'theme_updated') {
+      if (payload.themeSettings) {
+        callbacks.onThemeUpdated?.(sanitizeThemeSettings(payload.themeSettings));
+      }
       return false;
     }
 
