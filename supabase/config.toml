@@ -1,0 +1,17 @@
+[functions.admin-create-user]
+verify_jwt = true
+
+[functions.admin-delete-user]
+verify_jwt = true
+
+[functions.admin-manage-user]
+verify_jwt = true
+
+[functions.vault-codes]
+verify_jwt = true
+
+[functions.vault-admin]
+verify_jwt = true
+
+[functions.session-events]
+verify_jwt = true

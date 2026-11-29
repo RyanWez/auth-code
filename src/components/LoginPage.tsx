@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { Shield, LogIn, Eye, EyeOff, Loader2 } from 'lucide-react';
+import { Shield, LogIn, Eye, EyeOff, Loader2, ShieldAlert } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 
 export default function LoginPage() {
-    const { login } = useAuth();
+    const { login, revocationNotice, clearRevocationNotice } = useAuth();
     const [identifier, setIdentifier] = useState('');
     const [password, setPassword] = useState('');
     const [showPassword, setShowPassword] = useState(false);
@@ -13,6 +13,7 @@ export default function LoginPage() {
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setError(null);
+        clearRevocationNotice();
 
         if (!identifier.trim() || !password.trim()) {
             setError('Please fill in all fields');
@@ -31,26 +32,39 @@ export default function LoginPage() {
         <div className="min-h-screen bg-[#06060e] text-white flex items-center justify-center p-4 relative overflow-hidden">
             {/* Background effects */}
             <div className="fixed inset-0 pointer-events-none">
-                <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-[500px] h-[500px] bg-indigo-600/8 rounded-full blur-[120px]" />
-                <div className="absolute bottom-0 right-0 w-[300px] h-[300px] bg-purple-600/5 rounded-full blur-[100px]" />
+                <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-[500px] h-[500px] bg-slate-600/8 rounded-full blur-[120px]" />
             </div>
 
             <div className="relative w-full max-w-sm animate-fade-in-up">
                 {/* Logo & Branding */}
                 <div className="text-center mb-8">
-                    <div className="w-16 h-16 bg-indigo-600/15 border border-indigo-500/25 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-lg shadow-indigo-500/10">
-                        <Shield size={32} className="text-indigo-400" />
+                    <div className="w-16 h-16 bg-slate-800/70 border border-slate-700/50 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-lg">
+                        <Shield size={32} className="text-emerald-400" />
                     </div>
                     <h1 className="text-2xl font-bold text-white tracking-tight">Auth Vault</h1>
                     <p className="text-sm text-gray-500 mt-1">Authenticator Manager</p>
                 </div>
 
+                {/* Instant Revocation Banner (Kick / Disable / Ban via SSE) */}
+                {revocationNotice && (
+                    <div
+                        className={`mb-4 flex items-start gap-2.5 rounded-xl px-4 py-3 border text-sm animate-fade-in ${
+                            revocationNotice.reason === 'banned' || revocationNotice.reason === 'deleted'
+                                ? 'bg-red-500/10 border-red-500/30 text-red-300'
+                                : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                        }`}
+                    >
+                        <ShieldAlert size={18} className="shrink-0 mt-0.5" />
+                        <p className="leading-snug">{revocationNotice.message}</p>
+                    </div>
+                )}
+
                 {/* Login Card */}
-                <div className="bg-[#0c0c18]/80 border border-gray-800/50 rounded-2xl shadow-2xl backdrop-blur-sm">
+                <div className="bg-[#0c0d16]/90 border border-gray-800/70 rounded-2xl shadow-2xl backdrop-blur-sm">
                     {/* Header */}
-                    <div className="px-6 py-5 border-b border-gray-800/40">
+                    <div className="px-6 py-5 border-b border-gray-800/60">
                         <h2 className="text-lg font-semibold text-white flex items-center gap-2.5">
-                            <LogIn size={20} className="text-indigo-400" />
+                            <LogIn size={20} className="text-emerald-400" />
                             Sign In
                         </h2>
                         <p className="text-xs text-gray-500 mt-1">Enter your credentials to continue</p>
@@ -60,15 +74,15 @@ export default function LoginPage() {
                     <form onSubmit={handleSubmit} className="p-6 space-y-4">
                         <div>
                             <label className="text-xs font-medium text-gray-400 mb-1.5 block">
-                                Username / Email
+                                Email
                             </label>
                             <input
-                                type="text"
+                                type="email"
                                 value={identifier}
                                 onChange={e => { setIdentifier(e.target.value); setError(null); }}
-                                placeholder="Enter username or email"
-                                className="w-full bg-gray-900/60 border border-gray-700/50 rounded-xl px-4 py-3 text-sm text-white placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/60 transition-all"
-                                autoComplete="username"
+                                placeholder="Enter your email"
+                                className="w-full bg-gray-900/70 border border-gray-700/60 rounded-xl px-4 py-3 text-sm text-white placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500/60 transition-all"
+                                autoComplete="email"
                                 autoFocus
                             />
                         </div>
@@ -83,7 +97,7 @@ export default function LoginPage() {
                                     value={password}
                                     onChange={e => { setPassword(e.target.value); setError(null); }}
                                     placeholder="Enter password"
-                                    className="w-full bg-gray-900/60 border border-gray-700/50 rounded-xl px-4 py-3 pr-11 text-sm text-white placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/60 transition-all"
+                                    className="w-full bg-gray-900/70 border border-gray-700/60 rounded-xl px-4 py-3 pr-11 text-sm text-white placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500/60 transition-all"
                                     autoComplete="current-password"
                                 />
                                 <button
@@ -126,7 +140,7 @@ export default function LoginPage() {
 
                 {/* Footer */}
                 <p className="text-center text-xs text-gray-600 mt-6">
-                    Protected by AES-256-GCM encryption
+                    Protected by Supabase Auth &amp; Row-Level Security
                 </p>
             </div>
         </div>

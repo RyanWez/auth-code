@@ -150,7 +150,7 @@ function bytesToBase32(bytes: Uint8Array): string {
 function decodeOtpParameters(data: Uint8Array): NewAccount {
   const fields = parseProtoMessage(data);
 
-  let secretBytes = new Uint8Array(0);
+  let secretBytes: Uint8Array = new Uint8Array(0);
   let name = '';
   let issuer = '';
   let algorithm: 'SHA1' | 'SHA256' | 'SHA512' = 'SHA1';

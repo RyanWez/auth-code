@@ -1,18 +1,16 @@
 import { useState, useEffect } from 'react';
 import QRCode from 'qrcode';
 import { X, Copy, Check, QrCode } from 'lucide-react';
-import { getOtpauthUri, type OTPAccount } from '../lib/migration';
 
 interface ExportModalProps {
-  account: OTPAccount;
+  account: { issuer: string; name: string };
+  uri: string;
   onClose: () => void;
 }
 
-export default function ExportModal({ account, onClose }: ExportModalProps) {
+export default function ExportModal({ account, uri, onClose }: ExportModalProps) {
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [copied, setCopied] = useState(false);
-
-  const uri = getOtpauthUri(account);
 
   useEffect(() => {
     QRCode.toDataURL(uri, {
@@ -44,7 +42,7 @@ export default function ExportModal({ account, onClose }: ExportModalProps) {
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-gray-800/60">
           <div className="flex items-center gap-2.5">
-            <QrCode size={20} className="text-indigo-400" />
+            <QrCode size={20} className="text-emerald-400" />
             <h2 className="text-lg font-semibold text-white">Export Account</h2>
           </div>
           <button
@@ -71,7 +69,7 @@ export default function ExportModal({ account, onClose }: ExportModalProps) {
               <img src={qrDataUrl} alt="QR Code" className="w-64 h-64" />
             ) : (
               <div className="w-64 h-64 flex items-center justify-center">
-                <div className="w-8 h-8 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
+                <div className="w-8 h-8 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
               </div>
             )}
           </div>

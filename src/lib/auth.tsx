@@ -4,22 +4,75 @@ import {
     useState,
     useEffect,
     useCallback,
+    useRef,
     type ReactNode,
 } from 'react';
 import { supabase } from './supabase';
-import { createClient, type User } from '@supabase/supabase-js';
+import { clearAllLocalVaultData } from './storage';
+import { startSessionEventStream, type RevocationReason } from './sessionStream';
+import type { User } from '@supabase/supabase-js';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
-type UserRole = 'super_admin' | 'user';
+export type UserRole = 'super_admin' | 'user';
+export type AccountStatus = 'active' | 'disabled' | 'banned';
+export type ManageUserAction = 'kick' | 'disable' | 'ban' | 'activate';
+
+export interface UserSessionInfo {
+    id: string;
+    ip_address: string;
+    user_agent: string | null;
+    first_seen_at: string;
+    last_seen_at: string;
+    is_online: boolean;
+}
+
+export interface ManagedUser {
+    id: string;
+    email: string;
+    role: UserRole;
+    status: AccountStatus;
+    status_reason: string | null;
+    force_logout_after: string | null;
+    banned_at: string | null;
+    last_ip: string | null;
+    last_seen_at: string | null;
+    created_at: string;
+    is_online: boolean;
+    sessions: UserSessionInfo[];
+}
+
+export interface RevocationNotice {
+    reason: RevocationReason;
+    message: string;
+}
+
+interface ProfileCheckResult {
+    role: UserRole;
+    status: AccountStatus;
+    status_reason: string | null;
+    force_logout_after: string | null;
+}
 
 interface AuthState {
     user: User | null;
     role: UserRole | null;
     loading: boolean;
-    login: (identifier: string, password: string) => Promise<string | null>;
+    sseConnected: boolean;
+    vaultRefreshTick: number;
+    revocationNotice: RevocationNotice | null;
+    clearRevocationNotice: () => void;
+    handleSessionRevoked: (reason: RevocationReason, message: string) => Promise<void>;
+    login: (email: string, password: string) => Promise<string | null>;
     logout: () => Promise<void>;
     createUser: (email: string, password: string) => Promise<string | null>;
+    deleteUser: (userId: string) => Promise<string | null>;
+    listManagedUsers: () => Promise<{ users: ManagedUser[]; error: string | null }>;
+    manageUserStatus: (
+        userId: string,
+        action: ManageUserAction,
+        reason?: string
+    ) => Promise<string | null>;
 }
 
 // ── Context ──────────────────────────────────────────────────────────────────
@@ -32,234 +85,457 @@ export function useAuth(): AuthState {
     return ctx;
 }
 
-// ── Super Admin Helpers ──────────────────────────────────────────────────────
+// ── Helpers ──────────────────────────────────────────────────────────────────
 
-const SUPER_ADMIN_USERNAME = import.meta.env.VITE_SUPER_ADMIN_USERNAME || '';
-const SUPER_ADMIN_PASSWORD = import.meta.env.VITE_SUPER_ADMIN_PASSWORD || '';
-
-function isSuperAdmin(identifier: string, password: string): boolean {
-    return identifier === SUPER_ADMIN_USERNAME && password === SUPER_ADMIN_PASSWORD;
+function isValidRole(value: unknown): value is UserRole {
+    return value === 'super_admin' || value === 'user';
 }
 
-// ── Session Cache Helpers (module-level for instant access) ─────────────────
-
-function saveSessionCache(u: User, r: UserRole) {
+function decodeAccessTokenIssuedAtMs(token: string | undefined): number | null {
+    if (!token) return null;
     try {
-        localStorage.setItem('auth_vault_user', JSON.stringify({ id: u.id, email: u.email }));
-        localStorage.setItem('auth_vault_user_role', r);
-    } catch { /* ignore */ }
+        const parts = token.split('.');
+        if (parts.length !== 3) return null;
+        const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+        const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+        const payload = JSON.parse(atob(padded));
+        return typeof payload.iat === 'number' ? payload.iat * 1000 : null;
+    } catch {
+        return null;
+    }
 }
 
-function clearSessionCache() {
-    localStorage.removeItem('auth_vault_user');
-    localStorage.removeItem('auth_vault_user_role');
-}
-
-function getInitialAuthState(): { user: User | null; role: UserRole | null; loading: boolean } {
+async function fetchProfileAccess(userId: string): Promise<ProfileCheckResult | null> {
     try {
-        // Check Super Admin first
-        const savedRole = localStorage.getItem('auth_vault_role');
-        if (savedRole === 'super_admin') {
-            return {
-                user: { id: 'super_admin', email: SUPER_ADMIN_USERNAME, user_metadata: {} } as User,
-                role: 'super_admin',
-                loading: false,
-            };
+        const { data, error } = await supabase
+            .from('profiles')
+            .select('role, status, status_reason, force_logout_after')
+            .eq('id', userId)
+            .maybeSingle();
+
+        if (error || !data || !isValidRole(data.role)) {
+            return null;
         }
 
-        // Check cached user session
-        const raw = localStorage.getItem('auth_vault_user');
-        const cachedRole = localStorage.getItem('auth_vault_user_role') as UserRole | null;
-        if (raw && cachedRole) {
-            const parsed = JSON.parse(raw);
+        const status: AccountStatus =
+            data.status === 'disabled' || data.status === 'banned' ? data.status : 'active';
+
+        return {
+            role: data.role,
+            status,
+            status_reason: typeof data.status_reason === 'string' ? data.status_reason : null,
+            force_logout_after: typeof data.force_logout_after === 'string' ? data.force_logout_after : null,
+        };
+    } catch {
+        return null;
+    }
+}
+
+function checkProfileRevocation(
+    profile: ProfileCheckResult | null,
+    tokenIssuedAtMs: number | null
+): RevocationNotice | null {
+    if (!profile) {
+        return {
+            reason: 'deleted',
+            message: 'Your account is not authorized or has been removed.',
+        };
+    }
+    if (profile.status === 'banned') {
+        const suffix = profile.status_reason ? ` Reason: ${profile.status_reason}` : '';
+        return {
+            reason: 'banned',
+            message: `Your account has been banned by an administrator.${suffix}`,
+        };
+    }
+    if (profile.status === 'disabled') {
+        const suffix = profile.status_reason ? ` Reason: ${profile.status_reason}` : '';
+        return {
+            reason: 'disabled',
+            message: `Your account has been disabled by an administrator.${suffix}`,
+        };
+    }
+    if (profile.force_logout_after && tokenIssuedAtMs !== null) {
+        const forceMs = Date.parse(profile.force_logout_after);
+        if (!Number.isNaN(forceMs) && tokenIssuedAtMs < forceMs) {
             return {
-                user: { id: parsed.id, email: parsed.email, user_metadata: {} } as User,
-                role: cachedRole,
-                loading: false,
+                reason: 'kicked',
+                message: 'You were signed out by an administrator. Please sign in again.',
             };
         }
-    } catch { /* ignore */ }
+    }
+    return null;
+}
 
-    // No cached session — need to load from Supabase
-    return { user: null, role: null, loading: true };
+async function extractEdgeFunctionError(error: unknown, fallback: string): Promise<string> {
+    if (error && typeof error === 'object') {
+        const maybeContext = (error as { context?: unknown }).context;
+        if (maybeContext instanceof Response) {
+            try {
+                const body = await maybeContext.clone().json();
+                if (body && typeof body.error === 'string' && body.error.trim()) {
+                    return body.error;
+                }
+            } catch {
+                // Non-JSON response
+            }
+        }
+        const maybeMessage = (error as { message?: unknown }).message;
+        if (typeof maybeMessage === 'string' && maybeMessage.trim()) {
+            return maybeMessage;
+        }
+    }
+    return fallback;
 }
 
 // ── Provider ─────────────────────────────────────────────────────────────────
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-    // Read from cache SYNCHRONOUSLY on first render — zero delay!
-    const initial = getInitialAuthState();
-    const [user, setUser] = useState<User | null>(initial.user);
-    const [role, setRole] = useState<UserRole | null>(initial.role);
-    const [loading, setLoading] = useState(initial.loading);
+    const [user, setUser] = useState<User | null>(null);
+    const [role, setRole] = useState<UserRole | null>(null);
+    const [loading, setLoading] = useState(true);
+    const [sseConnected, setSseConnected] = useState(false);
+    const [vaultRefreshTick, setVaultRefreshTick] = useState(0);
+    const [revocationNotice, setRevocationNotice] = useState<RevocationNotice | null>(null);
+    const tokenIssuedAtRef = useRef<number | null>(null);
 
-    // Helper: fetch profile role with timeout
-    const fetchRole = async (userId: string): Promise<UserRole> => {
-        try {
-            const result = await Promise.race([
-                supabase
-                    .from('profiles')
-                    .select('role')
-                    .eq('id', userId)
-                    .single(),
-                new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000)),
-            ]);
-            if (result && 'data' in result) {
-                return (result.data?.role as UserRole) || 'user';
+    const clearRevocationNotice = useCallback(() => {
+        setRevocationNotice(null);
+    }, []);
+
+    const resetSessionState = useCallback(async (signOutSupabase: boolean) => {
+        clearAllLocalVaultData();
+        tokenIssuedAtRef.current = null;
+        setSseConnected(false);
+        setUser(null);
+        setRole(null);
+        if (signOutSupabase) {
+            try {
+                await supabase.auth.signOut();
+            } catch {
+                // Ignore sign-out errors when session is already invalid
             }
-            return 'user';
-        } catch {
-            return 'user';
         }
-    };
+    }, []);
 
-    // Background: validate/refresh session from Supabase
+    const handleSessionRevoked = useCallback(
+        async (reason: RevocationReason, message: string) => {
+            setRevocationNotice({ reason, message });
+            await resetSessionState(true);
+        },
+        [resetSessionState]
+    );
+
+    // 1. Server-verified session bootstrap + Supabase auth listener
     useEffect(() => {
         let mounted = true;
 
-        const refresh = async () => {
-            const savedRole = localStorage.getItem('auth_vault_role');
-            if (savedRole === 'super_admin') {
-                // Super Admin doesn't use Supabase — nothing to refresh
-                if (loading) setLoading(false);
-                return;
-            }
+        clearAllLocalVaultData();
 
+        const verifyAndSyncUser = async () => {
             try {
-                const result = await Promise.race([
+                const [{ data: userData, error: userErr }, { data: sessionData }] = await Promise.all([
+                    supabase.auth.getUser(),
                     supabase.auth.getSession(),
-                    new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000)),
                 ]);
 
-                if (result && 'data' in result && result.data.session?.user && mounted) {
-                    const sessionUser = result.data.session.user;
-                    setUser(sessionUser);
-                    const freshRole = await fetchRole(sessionUser.id);
-                    if (mounted) {
-                        setRole(freshRole);
-                        saveSessionCache(sessionUser, freshRole);
-                    }
-                }
-            } catch {
-                // Keep using cached session
-            }
-
-            if (mounted && loading) setLoading(false);
-        };
-
-        refresh();
-
-        // Listen for auth state changes
-        const { data: { subscription } } = supabase.auth.onAuthStateChange(
-            async (event, session) => {
                 if (!mounted) return;
 
-                const savedAdminRole = localStorage.getItem('auth_vault_role');
-                if (savedAdminRole === 'super_admin') return;
-
-                if (event === 'SIGNED_OUT') {
-                    setUser(null);
-                    setRole(null);
-                    clearSessionCache();
+                if (userErr || !userData.user) {
+                    await resetSessionState(Boolean(userErr && userErr.name !== 'AuthSessionMissingError'));
+                    if (mounted) setLoading(false);
                     return;
                 }
 
-                if (session?.user) {
-                    setUser(session.user);
-                    try {
-                        const userRole = await fetchRole(session.user.id);
-                        if (mounted) {
-                            setRole(userRole);
-                            saveSessionCache(session.user, userRole);
-                        }
-                    } catch {
-                        if (mounted) setRole('user');
-                    }
+                const issuedAtMs = decodeAccessTokenIssuedAtMs(sessionData.session?.access_token);
+                tokenIssuedAtRef.current = issuedAtMs;
+
+                const profile = await fetchProfileAccess(userData.user.id);
+                if (!mounted) return;
+
+                const revoked = checkProfileRevocation(profile, issuedAtMs);
+                if (revoked) {
+                    await handleSessionRevoked(revoked.reason, revoked.message);
+                } else if (profile) {
+                    setUser(userData.user);
+                    setRole(profile.role);
                 }
+            } catch {
+                if (mounted) {
+                    await resetSessionState(false);
+                }
+            } finally {
+                if (mounted) setLoading(false);
             }
-        );
+        };
+
+        verifyAndSyncUser();
+
+        const {
+            data: { subscription },
+        } = supabase.auth.onAuthStateChange((event, session) => {
+            if (!mounted) return;
+
+            if (event === 'INITIAL_SESSION') return;
+
+            if (event === 'SIGNED_OUT' || !session?.user) {
+                clearAllLocalVaultData();
+                tokenIssuedAtRef.current = null;
+                setSseConnected(false);
+                setUser(null);
+                setRole(null);
+                return;
+            }
+
+            const nextUser = session.user;
+            const nextIssuedAtMs = decodeAccessTokenIssuedAtMs(session.access_token);
+            tokenIssuedAtRef.current = nextIssuedAtMs;
+
+            setTimeout(async () => {
+                if (!mounted) return;
+                const profile = await fetchProfileAccess(nextUser.id);
+                if (!mounted) return;
+
+                const revoked = checkProfileRevocation(profile, nextIssuedAtMs);
+                if (revoked) {
+                    await handleSessionRevoked(revoked.reason, revoked.message);
+                } else if (profile) {
+                    setUser(nextUser);
+                    setRole(profile.role);
+                }
+            }, 0);
+        });
 
         return () => {
             mounted = false;
             subscription.unsubscribe();
         };
-    }, []);
+    }, [resetSessionState, handleSessionRevoked]);
 
-    // Login
-    const login = useCallback(async (identifier: string, password: string): Promise<string | null> => {
-        // Fallback: Local Super Admin Bypass
-        if (isSuperAdmin(identifier, password)) {
-            setUser({ id: 'super_admin', email: SUPER_ADMIN_USERNAME, user_metadata: {} } as User);
-            setRole('super_admin');
-            localStorage.setItem('auth_vault_role', 'super_admin');
-            return null;
-        }
-
-        // Supabase email/password auth
-        const { data, error } = await supabase.auth.signInWithPassword({
-            email: identifier,
-            password,
-        });
-
-        if (error) return error.message;
-
-        if (data.user) {
-            setUser(data.user);
-            const { data: profile } = await supabase
-                .from('profiles')
-                .select('role')
-                .eq('id', data.user.id)
-                .single();
-
-            const userRole = (profile?.role as UserRole) || 'user';
-            setRole(userRole);
-            saveSessionCache(data.user, userRole);
-        }
-        return null;
-    }, []);
-
-    // Logout
-    const logout = useCallback(async () => {
-        const savedRole = localStorage.getItem('auth_vault_role');
-        if (savedRole === 'super_admin') {
-            localStorage.removeItem('auth_vault_role');
-            setUser(null);
-            setRole(null);
+    // 2. Dual Real-Time Enforcement while signed in:
+    //    (a) Authenticated SSE stream (`session-events`) for live IP presence, instant kick/ban/disable, and vault updates
+    //    (b) Supabase Realtime (`profiles` row for this user) for <100ms instant revocation push
+    useEffect(() => {
+        if (!user || !role) {
+            setSseConnected(false);
             return;
         }
 
-        await supabase.auth.signOut();
-        setUser(null);
-        setRole(null);
-        clearSessionCache();
-    }, []);
-
-    // Create user (Super Admin only)
-    const createUser = useCallback(async (email: string, password: string): Promise<string | null> => {
-        if (role !== 'super_admin') return 'Unauthorized';
-
-        // Use a temporary client that doesn't persist the session.
-        // This prevents the Super Admin from being forced into the new user's session!
-        const tempSupabase = createClient(
-            import.meta.env.VITE_SUPABASE_URL,
-            import.meta.env.VITE_SUPABASE_ANON_KEY,
-            {
-                auth: { persistSession: false, autoRefreshToken: false },
-            }
-        );
-
-        const { error } = await tempSupabase.auth.signUp({
-            email,
-            password,
+        const stopSse = startSessionEventStream({
+            onRevoked: (reason, message) => {
+                void handleSessionRevoked(reason, message);
+            },
+            onVaultUpdated: () => {
+                setVaultRefreshTick((tick) => tick + 1);
+            },
+            onConnectionStateChange: (connected) => {
+                setSseConnected(connected);
+            },
         });
 
-        if (error) return error.message;
+        const profileChannel = supabase
+            .channel(`profile-guard-${user.id}`)
+            .on(
+                'postgres_changes',
+                {
+                    event: '*',
+                    schema: 'public',
+                    table: 'profiles',
+                    filter: `id=eq.${user.id}`,
+                },
+                (payload) => {
+                    if (payload.eventType === 'DELETE') {
+                        void handleSessionRevoked('deleted', 'Your account has been removed by an administrator.');
+                        return;
+                    }
+                    const next = payload.new as Partial<ProfileCheckResult> | undefined;
+                    if (!next) return;
 
-        return null;
+                    const status: AccountStatus =
+                        next.status === 'disabled' || next.status === 'banned' ? next.status : 'active';
+                    const revoked = checkProfileRevocation(
+                        {
+                            role: isValidRole(next.role) ? next.role : role,
+                            status,
+                            status_reason: typeof next.status_reason === 'string' ? next.status_reason : null,
+                            force_logout_after:
+                                typeof next.force_logout_after === 'string' ? next.force_logout_after : null,
+                        },
+                        tokenIssuedAtRef.current
+                    );
+                    if (revoked) {
+                        void handleSessionRevoked(revoked.reason, revoked.message);
+                    }
+                }
+            )
+            .subscribe();
+
+        return () => {
+            stopSse();
+            supabase.removeChannel(profileChannel);
+        };
+    }, [user, role, handleSessionRevoked]);
+
+    // Login (Supabase Auth only — enforces active status & blocks banned/disabled accounts)
+    const login = useCallback(
+        async (email: string, password: string): Promise<string | null> => {
+            clearAllLocalVaultData();
+            setRevocationNotice(null);
+
+            const normalizedEmail = email.trim().toLowerCase();
+            const { data, error } = await supabase.auth.signInWithPassword({
+                email: normalizedEmail,
+                password,
+            });
+
+            if (error) {
+                if (/banned/i.test(error.message)) {
+                    return 'This account has been disabled or banned by an administrator.';
+                }
+                return error.message;
+            }
+            if (!data.user) return 'Authentication failed';
+
+            const issuedAtMs = decodeAccessTokenIssuedAtMs(data.session?.access_token);
+            tokenIssuedAtRef.current = issuedAtMs;
+
+            const profile = await fetchProfileAccess(data.user.id);
+            const revoked = checkProfileRevocation(profile, issuedAtMs);
+            if (revoked) {
+                await resetSessionState(true);
+                return revoked.message;
+            }
+
+            if (!profile) {
+                await resetSessionState(true);
+                return 'Your account is not authorized to access Auth Vault. Contact an administrator.';
+            }
+
+            setUser(data.user);
+            setRole(profile.role);
+            return null;
+        },
+        [resetSessionState]
+    );
+
+    // Logout
+    const logout = useCallback(async () => {
+        setRevocationNotice(null);
+        await resetSessionState(true);
+    }, [resetSessionState]);
+
+    // Create user (Super Admin only — Edge Function)
+    const createUser = useCallback(
+        async (email: string, password: string): Promise<string | null> => {
+            if (role !== 'super_admin') return 'Unauthorized';
+
+            const { data, error } = await supabase.functions.invoke('admin-create-user', {
+                body: {
+                    email: email.trim().toLowerCase(),
+                    password,
+                },
+            });
+
+            if (error) {
+                return extractEdgeFunctionError(error, 'Failed to create user');
+            }
+            if (data && typeof data === 'object' && 'error' in data && typeof data.error === 'string') {
+                return data.error;
+            }
+            return null;
+        },
+        [role]
+    );
+
+    // Delete user (Super Admin only — Edge Function)
+    const deleteUser = useCallback(
+        async (userId: string): Promise<string | null> => {
+            if (role !== 'super_admin') return 'Unauthorized';
+            if (user?.id === userId) return 'Cannot delete your own account';
+
+            const { data, error } = await supabase.functions.invoke('admin-delete-user', {
+                body: { userId },
+            });
+
+            if (error) {
+                return extractEdgeFunctionError(error, 'Failed to delete user');
+            }
+            if (data && typeof data === 'object' && 'error' in data && typeof data.error === 'string') {
+                return data.error;
+            }
+            return null;
+        },
+        [role, user?.id]
+    );
+
+    // List all managed users + per-account IP sessions (Super Admin only)
+    const listManagedUsers = useCallback(async (): Promise<{
+        users: ManagedUser[];
+        error: string | null;
+    }> => {
+        if (role !== 'super_admin') return { users: [], error: 'Unauthorized' };
+
+        const { data, error } = await supabase.functions.invoke('admin-manage-user', {
+            body: { action: 'list' },
+        });
+
+        if (error) {
+            return {
+                users: [],
+                error: await extractEdgeFunctionError(error, 'Failed to load users'),
+            };
+        }
+
+        return {
+            users: Array.isArray(data?.users) ? (data.users as ManagedUser[]) : [],
+            error: null,
+        };
     }, [role]);
 
+    // Kick, Disable, Ban, or Activate a user (Super Admin only)
+    const manageUserStatus = useCallback(
+        async (
+            userId: string,
+            action: ManageUserAction,
+            reason?: string
+        ): Promise<string | null> => {
+            if (role !== 'super_admin') return 'Unauthorized';
+            if (user?.id === userId) return 'Cannot perform this action on your own account';
+
+            const { data, error } = await supabase.functions.invoke('admin-manage-user', {
+                body: { action, userId, reason: reason?.trim() || undefined },
+            });
+
+            if (error) {
+                return extractEdgeFunctionError(error, `Failed to ${action} user`);
+            }
+            if (data && typeof data === 'object' && 'error' in data && typeof data.error === 'string') {
+                return data.error;
+            }
+            return null;
+        },
+        [role, user?.id]
+    );
+
     return (
-        <AuthContext.Provider value={{ user, role, loading, login, logout, createUser }}>
+        <AuthContext.Provider
+            value={{
+                user,
+                role,
+                loading,
+                sseConnected,
+                vaultRefreshTick,
+                revocationNotice,
+                clearRevocationNotice,
+                handleSessionRevoked,
+                login,
+                logout,
+                createUser,
+                deleteUser,
+                listManagedUsers,
+                manageUserStatus,
+            }}
+        >
             {children}
         </AuthContext.Provider>
     );

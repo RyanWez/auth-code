@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Shield, Plus, ScanLine, Trash2, QrCode, Copy, Check,
-  KeyRound, X, ChevronDown, Lock, Unlock, LogOut, Users, Loader2, GripVertical
+  KeyRound, X, ChevronDown, Lock, Unlock, LogOut, Users, Loader2, GripVertical, Radio
 } from 'lucide-react';
 import {
   DndContext,
@@ -23,10 +23,17 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import {
-  type OTPAccount, type NewAccount,
-  generateCode, parseMigrationUrl, parseOtpauthUrl
+  type NewAccount,
+  parseMigrationUrl, parseOtpauthUrl
 } from './lib/migration';
-import { saveAccounts, loadAccounts, saveSharedAccounts, loadSharedAccounts, subscribeToSharedAccounts, getCachedAccounts } from './lib/storage';
+import {
+  type VaultAccountCode,
+  fetchVaultCodes,
+  addVaultAccounts,
+  deleteVaultAccount,
+  reorderVaultAccounts,
+  exportVaultAccount,
+} from './lib/storage';
 import { useAuth } from './lib/auth';
 import Scanner from './components/Scanner';
 import ExportModal from './components/ExportModal';
@@ -43,7 +50,7 @@ function getAvatarColor(str: string): string {
   const colors = [
     '#ef4444', '#f97316', '#f59e0b', '#84cc16',
     '#22c55e', '#14b8a6', '#06b6d4', '#3b82f6',
-    '#6366f1', '#8b5cf6', '#a855f7', '#ec4899',
+    '#0ea5e9', '#10b981', '#e11d48', '#d97706',
   ];
   return colors[Math.abs(hash) % colors.length];
 }
@@ -58,47 +65,33 @@ function formatCode(code: string): string {
 
 function AccountCard({
   account,
-  timeLeft,
-  progress,
+  serverNowSec,
   onDelete,
   onExport,
   readOnly = false,
   dragListeners,
   dragAttributes,
 }: {
-  account: OTPAccount;
-  timeLeft: number;
-  progress: number;
+  account: VaultAccountCode;
+  serverNowSec: number;
   onDelete: (id: string) => void;
-  onExport: (account: OTPAccount) => void;
+  onExport: (account: VaultAccountCode) => void;
   readOnly?: boolean;
   dragListeners?: any;
   dragAttributes?: any;
 }) {
-  const [code, setCode] = useState(() => generateCode(account));
   const [copied, setCopied] = useState(false);
   const [showActions, setShowActions] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const prevPeriodRef = useRef(Math.floor(Date.now() / ((account.period || 30) * 1000)));
 
-  // Regenerate code when period changes
-  useEffect(() => {
-    const period = account.period || 30;
-    const currentPeriod = Math.floor(Date.now() / (period * 1000));
-    if (currentPeriod !== prevPeriodRef.current) {
-      prevPeriodRef.current = currentPeriod;
-      setCode(generateCode(account));
-    }
-  }, [account, timeLeft]);
-
-  // Generate initial code
-  useEffect(() => {
-    setCode(generateCode(account));
-  }, [account]);
+  const period = account.period > 0 ? account.period : 30;
+  const elapsed = serverNowSec % period;
+  const timeLeft = Math.max(1, Math.ceil(period - elapsed));
+  const progress = elapsed / period;
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(code);
+      await navigator.clipboard.writeText(account.code);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch { /* ignore */ }
@@ -118,7 +111,7 @@ function AccountCard({
   const displayName = account.issuer || account.name || 'Unknown';
 
   return (
-    <div className="group relative bg-gray-900/50 hover:bg-gray-900/80 border border-gray-800/50 hover:border-gray-700/60 rounded-xl transition-all duration-200 animate-fade-in-up">
+    <div className="group relative bg-[#0f131f]/80 hover:bg-[#131826] border border-slate-800/80 hover:border-slate-700/80 rounded-xl transition-all duration-200 animate-fade-in-up">
       <div className="px-4 py-3.5">
         <div className="flex items-start gap-3">
           {/* Drag Handle (if not readonly and no active search) */}
@@ -126,7 +119,7 @@ function AccountCard({
             <div
               {...dragAttributes}
               {...dragListeners}
-              className="mt-2.5 cursor-grab active:cursor-grabbing text-gray-600 hover:text-white transition-colors touch-none"
+              className="mt-2.5 cursor-grab active:cursor-grabbing text-slate-600 hover:text-white transition-colors touch-none"
             >
               <GripVertical size={16} />
             </div>
@@ -134,7 +127,7 @@ function AccountCard({
 
           {/* Avatar */}
           <div
-            className="w-10 h-10 rounded-lg flex items-center justify-center text-white text-sm font-bold shrink-0 mt-0.5"
+            className="w-10 h-10 rounded-lg flex items-center justify-center text-sm font-bold shrink-0 mt-0.5"
             style={{ backgroundColor: getAvatarColor(displayName) + '22', color: getAvatarColor(displayName) }}
           >
             {displayName[0]?.toUpperCase() || '?'}
@@ -147,36 +140,36 @@ function AccountCard({
                 <p className="text-sm font-semibold text-white truncate">
                   {account.issuer || 'No Issuer'}
                 </p>
-                <p className="text-xs text-gray-500 truncate">{account.name}</p>
+                <p className="text-xs text-slate-500 truncate">{account.name}</p>
               </div>
 
               {/* Actions toggle — only for non-readOnly */}
               {!readOnly && (
                 <button
                   onClick={() => setShowActions(!showActions)}
-                  className="p-1 rounded-md text-gray-600 hover:text-gray-400 hover:bg-gray-800/60 transition-colors opacity-0 group-hover:opacity-100"
+                  className="p-1 rounded-md text-slate-500 hover:text-slate-300 hover:bg-slate-800/70 transition-colors opacity-70 group-hover:opacity-100"
                 >
                   <ChevronDown size={16} className={`transition-transform ${showActions ? 'rotate-180' : ''}`} />
                 </button>
               )}
             </div>
 
-            {/* Code */}
+            {/* Code (Server-generated — secretBase32 never sent to browser) */}
             <div className="flex items-center gap-3 mt-2">
               <button
                 onClick={handleCopy}
                 className="flex items-center gap-2 group/code"
                 title="Click to copy"
               >
-                <span className={`font-mono text-2xl font-bold tracking-[0.15em] transition-colors ${isLow ? 'text-orange-400' : 'text-white'
+                <span className={`font-mono text-2xl font-bold tracking-[0.15em] transition-colors ${isLow ? 'text-amber-400' : 'text-white'
                   }`}>
-                  {formatCode(code)}
+                  {formatCode(account.code)}
                 </span>
                 <span className="opacity-0 group-hover/code:opacity-100 transition-opacity">
                   {copied ? (
                     <Check size={16} className="text-emerald-400" />
                   ) : (
-                    <Copy size={16} className="text-gray-500" />
+                    <Copy size={16} className="text-slate-500" />
                   )}
                 </span>
               </button>
@@ -189,7 +182,7 @@ function AccountCard({
                     fill="none"
                     stroke="currentColor"
                     strokeWidth="2"
-                    className="text-gray-800/60"
+                    className="text-slate-800"
                   />
                   <circle
                     cx="18" cy="18" r="14"
@@ -199,14 +192,14 @@ function AccountCard({
                     strokeLinecap="round"
                     strokeDasharray={circumference}
                     strokeDashoffset={circumference * progress}
-                    className={isLow ? 'text-orange-500' : 'text-indigo-500'}
+                    className={isLow ? 'text-amber-500' : 'text-emerald-500'}
                     transform="rotate(-90 18 18)"
                   />
                   <text
                     x="18" y="18"
                     textAnchor="middle"
                     dominantBaseline="central"
-                    className={`text-[10px] font-bold fill-current ${isLow ? 'text-orange-400' : 'text-gray-400'}`}
+                    className={`text-[10px] font-bold fill-current ${isLow ? 'text-amber-400' : 'text-slate-400'}`}
                     style={{ fontFamily: 'var(--font-mono)' }}
                   >
                     {timeLeft}
@@ -219,17 +212,17 @@ function AccountCard({
 
         {/* Action Buttons — only for non-readOnly */}
         {!readOnly && showActions && (
-          <div className="flex items-center gap-2 mt-3 pt-3 border-t border-gray-800/40 animate-fade-in">
+          <div className="flex items-center gap-2 mt-3 pt-3 border-t border-slate-800/70 animate-fade-in">
             <button
               onClick={() => { onExport(account); setShowActions(false); }}
-              className="flex-1 flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium text-gray-400 hover:text-white bg-gray-800/40 hover:bg-gray-800 rounded-lg transition-colors"
+              className="flex-1 flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-800/60 hover:bg-slate-800 rounded-lg transition-colors"
             >
               <QrCode size={13} />
               Export QR
             </button>
             <button
               onClick={handleCopy}
-              className="flex-1 flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium text-gray-400 hover:text-white bg-gray-800/40 hover:bg-gray-800 rounded-lg transition-colors"
+              className="flex-1 flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-800/60 hover:bg-slate-800 rounded-lg transition-colors"
             >
               {copied ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
               {copied ? 'Copied!' : 'Copy Code'}
@@ -238,7 +231,7 @@ function AccountCard({
               onClick={handleDelete}
               className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium rounded-lg transition-colors ${confirmDelete
                 ? 'text-white bg-red-600 hover:bg-red-500'
-                : 'text-gray-400 hover:text-red-400 bg-gray-800/40 hover:bg-red-500/10'
+                : 'text-slate-300 hover:text-red-400 bg-slate-800/60 hover:bg-red-500/10'
                 }`}
             >
               <Trash2 size={13} />
@@ -249,7 +242,7 @@ function AccountCard({
 
         {/* Copied Toast */}
         {copied && (
-          <div className="absolute top-2 right-2 bg-emerald-500/90 text-white text-xs font-medium px-2.5 py-1 rounded-lg animate-toast">
+          <div className="absolute top-2 right-2 bg-emerald-600 text-white text-xs font-medium px-2.5 py-1 rounded-lg animate-toast">
             Copied!
           </div>
         )}
@@ -303,8 +296,8 @@ function AddAccountModal({
   };
 
   const inputClass =
-    'w-full bg-gray-900/60 border border-gray-700/50 rounded-lg px-3 py-2.5 text-sm text-white placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500/60 transition-colors';
-  const labelClass = 'text-xs font-medium text-gray-400 mb-1 block';
+    'w-full bg-[#090c14] border border-slate-700/80 rounded-lg px-3 py-2.5 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500/70 transition-colors';
+  const labelClass = 'text-xs font-medium text-slate-400 mb-1 block';
 
   return (
     <div
@@ -312,23 +305,23 @@ function AddAccountModal({
       style={{ background: 'rgba(0,0,0,0.8)', backdropFilter: 'blur(8px)' }}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
-      <div className="w-full max-w-sm bg-[#0f1019] border border-gray-800/60 rounded-2xl shadow-2xl animate-slide-up">
+      <div className="w-full max-w-sm bg-[#0f131f] border border-slate-800 rounded-2xl shadow-2xl animate-slide-up">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-gray-800/60">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800">
           <div className="flex items-center gap-2.5">
-            <KeyRound size={20} className="text-indigo-400" />
+            <KeyRound size={20} className="text-emerald-400" />
             <h2 className="text-lg font-semibold text-white">Add Account</h2>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-gray-800/60 transition-colors"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
           >
             <X size={20} />
           </button>
         </div>
 
         {/* Form */}
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        <form onSubmit={handleSubmit} autoComplete="off" className="p-5 space-y-4">
           <div>
             <label className={labelClass}>Issuer (optional)</label>
             <input
@@ -411,7 +404,7 @@ function AddAccountModal({
 
           <button
             type="submit"
-            className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-xl transition-colors"
+            className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold rounded-xl transition-colors"
           >
             Add Account
           </button>
@@ -430,9 +423,9 @@ function Toast({ message, type, onDismiss }: { message: string; type: 'success' 
   }, [message, onDismiss]);
 
   const colors = {
-    success: 'bg-emerald-500/90 border-emerald-400/30',
-    error: 'bg-red-500/90 border-red-400/30',
-    info: 'bg-indigo-500/90 border-indigo-400/30',
+    success: 'bg-emerald-600 border-emerald-500/40',
+    error: 'bg-red-600 border-red-500/40',
+    info: 'bg-slate-800 border-slate-700',
   };
 
   return (
@@ -444,7 +437,7 @@ function Toast({ message, type, onDismiss }: { message: string; type: 'success' 
 
 // ── SortableAccountWrapper ───────────────────────────────────────────────────
 
-function SortableAccountWrapper({ account, timeLeft, progress, onDelete, onExport, readOnly }: any) {
+function SortableAccountWrapper({ account, serverNowSec, onDelete, onExport, readOnly }: any) {
   const {
     attributes,
     listeners,
@@ -461,9 +454,9 @@ function SortableAccountWrapper({ account, timeLeft, progress, onDelete, onExpor
 
   if (isDragging) {
     return (
-      <div ref={setNodeRef} style={style} className="opacity-40 scale-95 border-2 border-dashed border-indigo-500/40 bg-indigo-500/5 rounded-xl transition-all duration-200 pointer-events-none">
+      <div ref={setNodeRef} style={style} className="opacity-40 scale-95 border-2 border-dashed border-emerald-500/40 bg-emerald-500/5 rounded-xl transition-all duration-200 pointer-events-none">
         <div className="invisible">
-          <AccountCard account={account} timeLeft={timeLeft} progress={progress} onDelete={onDelete} onExport={onExport} readOnly={readOnly} />
+          <AccountCard account={account} serverNowSec={serverNowSec} onDelete={onDelete} onExport={onExport} readOnly={readOnly} />
         </div>
       </div>
     );
@@ -473,8 +466,7 @@ function SortableAccountWrapper({ account, timeLeft, progress, onDelete, onExpor
     <div ref={setNodeRef} style={style}>
       <AccountCard
         account={account}
-        timeLeft={timeLeft}
-        progress={progress}
+        serverNowSec={serverNowSec}
         onDelete={onDelete}
         onExport={onExport}
         readOnly={readOnly}
@@ -488,20 +480,33 @@ function SortableAccountWrapper({ account, timeLeft, progress, onDelete, onExpor
 // ── Main App ───────────────────────────────────────────────────────────────
 
 export default function App() {
-  const { user, role, loading: authLoading, logout } = useAuth();
+  const {
+    user,
+    role,
+    loading: authLoading,
+    sseConnected,
+    vaultRefreshTick,
+    handleSessionRevoked,
+    logout,
+  } = useAuth();
 
-  const cachedAccounts = getCachedAccounts();
-  const [accounts, setAccounts] = useState<OTPAccount[]>(cachedAccounts);
+  const [accounts, setAccounts] = useState<VaultAccountCode[]>([]);
   const [showScanner, setShowScanner] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showAdminPanel, setShowAdminPanel] = useState(false);
-  const [exportAccount, setExportAccount] = useState<OTPAccount | null>(null);
-  const [timeLeft, setTimeLeft] = useState(30);
-  const [progress, setProgress] = useState(0);
+  const [exportPayload, setExportPayload] = useState<{
+    account: { issuer: string; name: string };
+    uri: string;
+  } | null>(null);
+  const [serverNowSec, setServerNowSec] = useState(() => Date.now() / 1000);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
-  const [loaded, setLoaded] = useState(cachedAccounts.length > 0);
+  const [loaded, setLoaded] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
+
+  const serverOffsetMsRef = useRef(0);
+  const lastBucketRef = useRef(Math.floor(Date.now() / 30_000));
+  const refreshingRef = useRef(false);
 
   const isSuperAdmin = role === 'super_admin';
   const isReadOnly = role === 'user';
@@ -509,71 +514,10 @@ export default function App() {
   // Sortable sensors
   const sensors = useSensors(
     useSensor(PointerSensor, {
-      activationConstraint: { delay: 150, tolerance: 5 }, // brief delay distinguishes click from drag
+      activationConstraint: { delay: 150, tolerance: 5 },
     }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
-
-  // Load accounts on mount — refresh from Supabase in background
-  useEffect(() => {
-    if (!user || !role) return;
-
-    const load = async () => {
-      // Try loading from shared Supabase
-      const shared = await loadSharedAccounts();
-      if (shared.length > 0) {
-        setAccounts(shared);
-      } else if (isSuperAdmin) {
-        // Fallback: Super Admin may have local-only data from before
-        const local = await loadAccounts();
-        setAccounts(local);
-        if (local.length > 0) {
-          await saveSharedAccounts(local);
-        }
-      }
-      setLoaded(true);
-    };
-
-    load();
-  }, [user, role, isSuperAdmin]);
-
-  // Realtime subscription for regular users — live updates when Super Admin changes accounts
-  useEffect(() => {
-    if (!user || !role) return;
-
-    const unsub = subscribeToSharedAccounts((updatedAccounts) => {
-      setAccounts(updatedAccounts);
-    });
-
-    return () => unsub();
-  }, [user, role]);
-
-  // Timer
-  useEffect(() => {
-    const update = () => {
-      const now = Date.now() / 1000;
-      const remaining = Math.ceil(30 - (now % 30));
-      const prog = (now % 30) / 30;
-      setTimeLeft(remaining);
-      setProgress(prog);
-    };
-
-    update();
-    const interval = setInterval(update, 200);
-    return () => clearInterval(interval);
-  }, []);
-
-  // Save accounts when they change — Super Admin saves to both local + shared Supabase
-  const persistAccounts = useCallback(async (newAccounts: OTPAccount[]) => {
-    setAccounts(newAccounts);
-    if (isSuperAdmin) {
-      saveAccounts(newAccounts);       // Local encrypted backup
-      const ok = await saveSharedAccounts(newAccounts); // Shared Supabase for all users
-      if (!ok) {
-        setToast({ message: 'Cloud sync failed — check Supabase SQL setup', type: 'error' });
-      }
-    }
-  }, [isSuperAdmin]);
 
   // Show toast
   const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'info') => {
@@ -584,53 +528,168 @@ export default function App() {
     setToast(null);
   }, []);
 
-  // Import accounts from scanner
-  const handleImport = useCallback((newAccounts: NewAccount[]) => {
-    const accountsWithIds: OTPAccount[] = newAccounts.map(a => ({
-      ...a,
-      id: crypto.randomUUID(),
-    }));
+  // Fetch fresh server-generated OTP codes
+  const refreshCodes = useCallback(
+    async (silent = false) => {
+      if (!user || !role || refreshingRef.current) return;
+      refreshingRef.current = true;
 
-    // Check for duplicates
-    const existing = new Set(accounts.map(a => `${a.issuer}:${a.name}:${a.secretBase32}`));
-    const unique = accountsWithIds.filter(a => !existing.has(`${a.issuer}:${a.name}:${a.secretBase32}`));
+      try {
+        const res = await fetchVaultCodes();
+        if (res.revoked) {
+          await handleSessionRevoked(res.revoked.reason, res.revoked.message);
+          return;
+        }
+        if (res.error) {
+          if (!silent) {
+            showToast(`Failed to load codes: ${res.error}`, 'error');
+          }
+        } else {
+          serverOffsetMsRef.current = res.serverTime - Date.now();
+          lastBucketRef.current = Math.floor(res.serverTime / 30_000);
+          setAccounts(res.accounts);
+        }
+      } finally {
+        refreshingRef.current = false;
+        setLoaded(true);
+      }
+    },
+    [user, role, handleSessionRevoked, showToast]
+  );
 
-    if (unique.length === 0) {
-      showToast('All accounts already exist', 'info');
-    } else {
-      const updated = [...accounts, ...unique];
-      persistAccounts(updated);
-      showToast(`Imported ${unique.length} account${unique.length > 1 ? 's' : ''}`, 'success');
+  // Load codes when authenticated; wipe all in-memory state immediately on sign-out
+  useEffect(() => {
+    if (!user || !role) {
+      setAccounts([]);
+      setLoaded(false);
+      setSearchQuery('');
+      setShowScanner(false);
+      setShowAddModal(false);
+      setShowAdminPanel(false);
+      setExportPayload(null);
+      return;
     }
 
-    setShowScanner(false);
-  }, [accounts, persistAccounts, showToast]);
+    void refreshCodes(false);
+  }, [user, role, refreshCodes]);
 
-  // Add manual account
-  const handleAddAccount = useCallback((account: NewAccount) => {
-    const newAccount: OTPAccount = {
-      ...account,
-      id: crypto.randomUUID(),
+  // Refresh codes immediately when SSE broadcasts `vault_updated`
+  useEffect(() => {
+    if (!user || !role || vaultRefreshTick === 0) return;
+    void refreshCodes(true);
+  }, [user, role, vaultRefreshTick, refreshCodes]);
+
+  // Server-synchronized countdown timer & automatic period-rollover code refresh
+  useEffect(() => {
+    if (!user || !role) return;
+
+    const tick = () => {
+      const syncedNowMs = Date.now() + serverOffsetMsRef.current;
+      setServerNowSec(syncedNowMs / 1000);
+
+      const currentBucket = Math.floor(syncedNowMs / 30_000);
+      if (currentBucket !== lastBucketRef.current) {
+        lastBucketRef.current = currentBucket;
+        void refreshCodes(true);
+      }
     };
-    const updated = [...accounts, newAccount];
-    persistAccounts(updated);
-    showToast('Account added successfully', 'success');
-    setShowAddModal(false);
-  }, [accounts, persistAccounts, showToast]);
 
-  // Delete account
-  const handleDeleteAccount = useCallback((id: string) => {
-    const updated = accounts.filter(a => a.id !== id);
-    persistAccounts(updated);
-    showToast('Account deleted', 'info');
-  }, [accounts, persistAccounts, showToast]);
+    tick();
+    const interval = setInterval(tick, 250);
+    return () => clearInterval(interval);
+  }, [user, role, refreshCodes]);
+
+  // Import accounts from scanner (Super Admin -> server-side vault-admin)
+  const handleImport = useCallback(
+    async (newAccounts: NewAccount[]) => {
+      const res = await addVaultAccounts(newAccounts);
+      setShowScanner(false);
+
+      if (res.revoked) {
+        await handleSessionRevoked(res.revoked.reason, res.revoked.message);
+        return;
+      }
+      if (!res.ok) {
+        showToast(res.error || 'Failed to import accounts', 'error');
+        return;
+      }
+
+      if ((res.addedCount ?? 0) === 0) {
+        showToast('All accounts already exist', 'info');
+      } else {
+        const count = res.addedCount!;
+        showToast(`Imported ${count} account${count > 1 ? 's' : ''}`, 'success');
+        await refreshCodes(true);
+      }
+    },
+    [handleSessionRevoked, refreshCodes, showToast]
+  );
+
+  // Add manual account (Super Admin -> server-side vault-admin)
+  const handleAddAccount = useCallback(
+    async (account: NewAccount) => {
+      const res = await addVaultAccounts([account]);
+      if (res.revoked) {
+        await handleSessionRevoked(res.revoked.reason, res.revoked.message);
+        return;
+      }
+      if (!res.ok) {
+        showToast(res.error || 'Failed to add account', 'error');
+        return;
+      }
+
+      setShowAddModal(false);
+      showToast(
+        (res.addedCount ?? 0) > 0 ? 'Account added successfully' : 'Account already exists',
+        (res.addedCount ?? 0) > 0 ? 'success' : 'info'
+      );
+      await refreshCodes(true);
+    },
+    [handleSessionRevoked, refreshCodes, showToast]
+  );
+
+  // Delete account (Super Admin -> server-side vault-admin)
+  const handleDeleteAccount = useCallback(
+    async (id: string) => {
+      const res = await deleteVaultAccount(id);
+      if (res.revoked) {
+        await handleSessionRevoked(res.revoked.reason, res.revoked.message);
+        return;
+      }
+      if (!res.ok) {
+        showToast(res.error || 'Failed to delete account', 'error');
+        return;
+      }
+
+      setAccounts((prev) => prev.filter((a) => a.id !== id));
+      showToast('Account deleted', 'info');
+    },
+    [handleSessionRevoked, showToast]
+  );
+
+  // On-demand QR export (Super Admin -> fetches single otpauth URI from vault-admin)
+  const handleExportAccount = useCallback(
+    async (account: VaultAccountCode) => {
+      const res = await exportVaultAccount(account.id);
+      if (res.revoked) {
+        await handleSessionRevoked(res.revoked.reason, res.revoked.message);
+        return;
+      }
+      if (res.error || !res.uri || !res.account) {
+        showToast(res.error || 'Failed to export account', 'error');
+        return;
+      }
+      setExportPayload({ account: res.account, uri: res.uri });
+    },
+    [handleSessionRevoked, showToast]
+  );
 
   // Handle paste event for quick import (only for super admin)
   useEffect(() => {
     if (isReadOnly) return;
 
     const handlePaste = (e: ClipboardEvent) => {
-      if (showScanner || showAddModal || exportAccount) return;
+      if (showScanner || showAddModal || showAdminPanel || exportPayload) return;
       const text = e.clipboardData?.getData('text')?.trim();
       if (!text) return;
 
@@ -638,7 +697,7 @@ export default function App() {
         e.preventDefault();
         try {
           const decoded = parseMigrationUrl(text);
-          handleImport(decoded);
+          void handleImport(decoded);
         } catch (err) {
           showToast(err instanceof Error ? err.message : 'Failed to import', 'error');
         }
@@ -646,7 +705,7 @@ export default function App() {
         e.preventDefault();
         const account = parseOtpauthUrl(text);
         if (account) {
-          handleImport([account]);
+          void handleImport([account]);
         } else {
           showToast('Failed to parse otpauth URL', 'error');
         }
@@ -655,7 +714,7 @@ export default function App() {
 
     window.addEventListener('paste', handlePaste);
     return () => window.removeEventListener('paste', handlePaste);
-  }, [isReadOnly, showScanner, showAddModal, exportAccount, handleImport, showToast]);
+  }, [isReadOnly, showScanner, showAddModal, showAdminPanel, exportPayload, handleImport, showToast]);
 
   // Filter accounts
   const filteredAccounts = searchQuery
@@ -670,16 +729,32 @@ export default function App() {
     setActiveDragId(event.active.id as string);
   }, []);
 
-  const handleDragEnd = useCallback((event: DragEndEvent) => {
-    setActiveDragId(null);
-    const { active, over } = event;
-    if (over && active.id !== over.id) {
-      const oldIndex = accounts.findIndex((i) => i.id === active.id);
-      const newIndex = accounts.findIndex((i) => i.id === over.id);
-      const newItems = arrayMove(accounts, oldIndex, newIndex);
-      persistAccounts(newItems);
-    }
-  }, [accounts, persistAccounts]);
+  const handleDragEnd = useCallback(
+    async (event: DragEndEvent) => {
+      setActiveDragId(null);
+      const { active, over } = event;
+      if (over && active.id !== over.id) {
+        const oldIndex = accounts.findIndex((i) => i.id === active.id);
+        const newIndex = accounts.findIndex((i) => i.id === over.id);
+        if (oldIndex === -1 || newIndex === -1) return;
+
+        const previous = accounts;
+        const newItems = arrayMove(accounts, oldIndex, newIndex);
+        setAccounts(newItems);
+
+        const res = await reorderVaultAccounts(newItems.map((item) => item.id));
+        if (res.revoked) {
+          await handleSessionRevoked(res.revoked.reason, res.revoked.message);
+          return;
+        }
+        if (!res.ok) {
+          setAccounts(previous);
+          showToast(res.error || 'Failed to save new order', 'error');
+        }
+      }
+    },
+    [accounts, handleSessionRevoked, showToast]
+  );
 
   const handleDragCancel = useCallback(() => {
     setActiveDragId(null);
@@ -698,12 +773,12 @@ export default function App() {
   // ── Auth Loading State ───────────────────────────────────────────────────
   if (authLoading) {
     return (
-      <div className="min-h-screen bg-[#06060e] flex items-center justify-center">
+      <div className="min-h-screen bg-[#06080f] flex items-center justify-center">
         <div className="flex flex-col items-center gap-4 animate-fade-in">
-          <div className="w-14 h-14 bg-indigo-600/15 border border-indigo-500/20 rounded-2xl flex items-center justify-center">
-            <Shield size={28} className="text-indigo-400" />
+          <div className="w-14 h-14 bg-slate-800/80 border border-slate-700/60 rounded-2xl flex items-center justify-center">
+            <Shield size={28} className="text-emerald-400" />
           </div>
-          <Loader2 size={24} className="text-indigo-400 animate-spin" />
+          <Loader2 size={24} className="text-emerald-400 animate-spin" />
         </div>
       </div>
     );
@@ -716,27 +791,22 @@ export default function App() {
 
   // ── Main App (Authenticated) ─────────────────────────────────────────────
   return (
-    <div className="min-h-screen bg-[#06060e] text-white">
-      {/* Background gradient */}
-      <div className="fixed inset-0 pointer-events-none">
-        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[600px] h-[400px] bg-indigo-600/5 rounded-full blur-[120px]" />
-      </div>
-
-      <div className="relative max-w-lg mx-auto px-4">
+    <div className="min-h-screen bg-[#06080f] text-white">
+      <div className={`relative mx-auto px-4 pb-10 ${isSuperAdmin ? 'max-w-xl' : 'max-w-lg'}`}>
         {/* Sticky Header Section */}
-        <div className="sticky top-0 z-20 bg-[#06060e] pt-6 pb-2">
+        <div className="sticky top-0 z-20 bg-[#06080f] pt-6 pb-2">
           {/* Header */}
           <header className="mb-4">
-            <div className="flex items-center justify-between mb-1">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-indigo-600/15 border border-indigo-500/20 rounded-xl flex items-center justify-center">
-                  <Shield size={22} className="text-indigo-400" />
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 bg-slate-800/80 border border-slate-700/60 rounded-xl flex items-center justify-center shrink-0">
+                  <Shield size={21} className="text-emerald-400" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h1 className="text-xl font-bold text-white tracking-tight">Auth Vault</h1>
-                  <p className="text-xs text-gray-500">
+                  <p className="text-xs text-slate-400 truncate">
                     {isSuperAdmin ? (
-                      <span className="text-amber-400/80">Super Admin</span>
+                      <span className="text-amber-400/90">Super Admin{user.email ? ` • ${user.email}` : ''}</span>
                     ) : (
                       <span>{user.email}</span>
                     )}
@@ -744,21 +814,21 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 {/* Admin-only buttons */}
                 {isSuperAdmin && (
                   <>
                     <button
                       onClick={() => setShowAdminPanel(true)}
-                      className="flex items-center gap-1.5 px-3 py-2 bg-amber-600/15 hover:bg-amber-600/25 border border-amber-500/20 text-amber-400 hover:text-amber-300 text-xs font-medium rounded-lg transition-all"
-                      title="Admin Panel"
+                      className="flex items-center gap-1.5 px-3 py-2 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-amber-300 text-xs font-medium rounded-lg transition-colors"
+                      title="Open Admin Console"
                     >
                       <Users size={15} />
                       <span className="hidden sm:inline">Admin</span>
                     </button>
                     <button
                       onClick={() => setShowScanner(true)}
-                      className="flex items-center gap-1.5 px-3 py-2 bg-indigo-600/15 hover:bg-indigo-600/25 border border-indigo-500/20 text-indigo-400 hover:text-indigo-300 text-xs font-medium rounded-lg transition-all"
+                      className="flex items-center gap-1.5 px-3 py-2 bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700/70 text-slate-200 text-xs font-medium rounded-lg transition-colors"
                       title="Import from QR code"
                     >
                       <ScanLine size={15} />
@@ -766,7 +836,7 @@ export default function App() {
                     </button>
                     <button
                       onClick={() => setShowAddModal(true)}
-                      className="flex items-center gap-1.5 px-3 py-2 bg-gray-800/60 hover:bg-gray-800 border border-gray-700/40 text-gray-400 hover:text-white text-xs font-medium rounded-lg transition-all"
+                      className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-medium rounded-lg transition-colors"
                       title="Add account manually"
                     >
                       <Plus size={15} />
@@ -778,7 +848,7 @@ export default function App() {
                 {/* Logout button */}
                 <button
                   onClick={logout}
-                  className="flex items-center gap-1.5 px-3 py-2 bg-gray-800/40 hover:bg-red-600/15 border border-gray-700/30 hover:border-red-500/20 text-gray-500 hover:text-red-400 text-xs font-medium rounded-lg transition-all"
+                  className="flex items-center gap-1.5 px-3 py-2 bg-slate-900 hover:bg-red-500/15 border border-slate-800 hover:border-red-500/25 text-slate-400 hover:text-red-400 text-xs font-medium rounded-lg transition-colors"
                   title="Sign out"
                 >
                   <LogOut size={15} />
@@ -787,14 +857,25 @@ export default function App() {
             </div>
           </header>
 
-          {/* Encryption Badge */}
-          <div className="flex items-center gap-2 mb-3 px-3 py-2 bg-emerald-500/5 border border-emerald-500/15 rounded-lg">
-            <Lock size={13} className="text-emerald-500" />
-            <span className="text-xs text-emerald-400/80">
-              {isSuperAdmin
-                ? `AES-256-GCM encrypted storage • ${accounts.length} account${accounts.length !== 1 ? 's' : ''}`
-                : `${accounts.length} account${accounts.length !== 1 ? 's' : ''} • View & Copy only`
-              }
+          {/* Status Badge */}
+          <div className="flex items-center justify-between gap-2 mb-3 px-3 py-2 bg-[#0f131f] border border-slate-800/80 rounded-lg">
+            <div className="flex items-center gap-2 min-w-0">
+              <Lock size={13} className="text-emerald-400 shrink-0" />
+              <span className="text-xs text-slate-300 truncate">
+                {isSuperAdmin
+                  ? `Server-encrypted vault • ${accounts.length} account${accounts.length !== 1 ? 's' : ''}`
+                  : `${accounts.length} account${accounts.length !== 1 ? 's' : ''} • View & Copy only`
+                }
+              </span>
+            </div>
+            <span
+              className={`shrink-0 inline-flex items-center gap-1 text-[11px] font-medium ${
+                sseConnected ? 'text-emerald-400' : 'text-slate-500'
+              }`}
+              title={sseConnected ? 'Connected to live session security stream' : 'Connecting...'}
+            >
+              <Radio size={11} />
+              {sseConnected ? 'Live' : 'Syncing'}
             </span>
           </div>
 
@@ -806,34 +887,38 @@ export default function App() {
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
                 placeholder="Search accounts..."
-                className="w-full bg-gray-900/40 border border-gray-800/50 rounded-xl px-4 py-2.5 text-sm text-white placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500/40 transition-all"
+                className="w-full bg-[#0f131f] border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-slate-600 transition-colors"
               />
             </div>
           )}
 
           {/* Bottom fade edge */}
-          <div className="h-2 bg-gradient-to-b from-[#06060e] to-transparent -mb-2" />
+          <div className="h-2 bg-gradient-to-b from-[#06080f] to-transparent -mb-2" />
         </div>
+
+        {/* Loading Vault */}
+        {!loaded && (
+          <div className="flex items-center justify-center py-16">
+            <Loader2 size={24} className="text-emerald-400 animate-spin" />
+          </div>
+        )}
 
         {/* Account List */}
         {loaded && accounts.length > 0 && (
           <div className="space-y-2.5">
             {searchQuery || isReadOnly ? (
-              // Non-sortable list when searching or if the user is read-only
               filteredAccounts.map((account, index) => (
-                <div key={account.id} style={{ animationDelay: `${index * 50}ms` }}>
+                <div key={account.id} style={{ animationDelay: `${index * 40}ms` }}>
                   <AccountCard
                     account={account}
-                    timeLeft={timeLeft}
-                    progress={progress}
+                    serverNowSec={serverNowSec}
                     onDelete={handleDeleteAccount}
-                    onExport={setExportAccount}
+                    onExport={handleExportAccount}
                     readOnly={isReadOnly}
                   />
                 </div>
               ))
             ) : (
-              // Sortable list when not searching and user is Super Admin
               <DndContext
                 sensors={sensors}
                 collisionDetection={closestCenter}
@@ -846,10 +931,9 @@ export default function App() {
                     <SortableAccountWrapper
                       key={account.id}
                       account={account}
-                      timeLeft={timeLeft}
-                      progress={progress}
+                      serverNowSec={serverNowSec}
                       onDelete={handleDeleteAccount}
-                      onExport={setExportAccount}
+                      onExport={handleExportAccount}
                       readOnly={isReadOnly}
                     />
                   ))}
@@ -857,13 +941,12 @@ export default function App() {
 
                 <DragOverlay dropAnimation={dropAnimationConfig}>
                   {activeDragId ? (
-                    <div className="shadow-2xl shadow-indigo-600/30 ring-2 ring-indigo-500/60 rounded-xl scale-[1.03] cursor-grabbing transition-transform" style={{ filter: 'brightness(1.1)' }}>
+                    <div className="shadow-2xl ring-2 ring-emerald-500/50 rounded-xl scale-[1.02] cursor-grabbing transition-transform">
                       <AccountCard
                         account={accounts.find(a => a.id === activeDragId)!}
-                        timeLeft={timeLeft}
-                        progress={progress}
+                        serverNowSec={serverNowSec}
                         onDelete={handleDeleteAccount}
-                        onExport={setExportAccount}
+                        onExport={handleExportAccount}
                         readOnly={isReadOnly}
                         dragListeners={null}
                         dragAttributes={null}
@@ -876,7 +959,7 @@ export default function App() {
 
             {filteredAccounts.length === 0 && searchQuery && (
               <div className="text-center py-8">
-                <p className="text-sm text-gray-500">No accounts match "{searchQuery}"</p>
+                <p className="text-sm text-slate-500">No accounts match "{searchQuery}"</p>
               </div>
             )}
           </div>
@@ -885,41 +968,41 @@ export default function App() {
         {/* Empty State */}
         {loaded && accounts.length === 0 && (
           <div className="text-center py-16 animate-fade-in-up">
-            <div className="w-20 h-20 bg-gray-900/60 border border-gray-800/50 rounded-2xl flex items-center justify-center mx-auto mb-5">
-              <Unlock size={36} className="text-gray-700" />
+            <div className="w-20 h-20 bg-[#0f131f] border border-slate-800 rounded-2xl flex items-center justify-center mx-auto mb-5">
+              <Unlock size={36} className="text-slate-700" />
             </div>
-            <h3 className="text-lg font-semibold text-gray-300 mb-2">No accounts yet</h3>
+            <h3 className="text-lg font-semibold text-slate-300 mb-2">No accounts yet</h3>
             {isSuperAdmin ? (
               <>
-                <p className="text-sm text-gray-500 max-w-xs mx-auto mb-6 leading-relaxed">
+                <p className="text-sm text-slate-500 max-w-xs mx-auto mb-6 leading-relaxed">
                   Import accounts from Google Authenticator or add them manually to get started.
                 </p>
                 <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
                   <button
                     onClick={() => setShowScanner(true)}
-                    className="flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-xl transition-colors shadow-lg shadow-indigo-600/20"
+                    className="flex items-center gap-2 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold rounded-xl transition-colors"
                   >
                     <ScanLine size={18} />
                     Import QR Code
                   </button>
                   <button
                     onClick={() => setShowAddModal(true)}
-                    className="flex items-center gap-2 px-5 py-2.5 bg-gray-800/60 hover:bg-gray-800 border border-gray-700/40 text-gray-300 text-sm font-medium rounded-xl transition-colors"
+                    className="flex items-center gap-2 px-5 py-2.5 bg-slate-800/80 hover:bg-slate-800 border border-slate-700/60 text-slate-200 text-sm font-medium rounded-xl transition-colors"
                   >
                     <Plus size={18} />
                     Add Manually
                   </button>
                 </div>
-                <div className="mt-8 p-4 bg-gray-900/30 border border-gray-800/30 rounded-xl max-w-sm mx-auto">
-                  <h4 className="text-xs font-semibold text-gray-400 mb-2">💡 Quick Import</h4>
-                  <p className="text-xs text-gray-500 leading-relaxed">
-                    You can also paste an <code className="text-indigo-400 bg-indigo-500/10 px-1 py-0.5 rounded">otpauth-migration://</code> or{' '}
-                    <code className="text-indigo-400 bg-indigo-500/10 px-1 py-0.5 rounded">otpauth://</code> URL anywhere on this page to import accounts instantly.
+                <div className="mt-8 p-4 bg-[#0f131f] border border-slate-800/70 rounded-xl max-w-sm mx-auto">
+                  <h4 className="text-xs font-semibold text-slate-300 mb-2">Quick Import</h4>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    You can also paste an <code className="text-emerald-400 bg-emerald-500/10 px-1 py-0.5 rounded">otpauth-migration://</code> or{' '}
+                    <code className="text-emerald-400 bg-emerald-500/10 px-1 py-0.5 rounded">otpauth://</code> URL anywhere on this page to import accounts instantly.
                   </p>
                 </div>
               </>
             ) : (
-              <p className="text-sm text-gray-500 max-w-xs mx-auto leading-relaxed">
+              <p className="text-sm text-slate-500 max-w-xs mx-auto leading-relaxed">
                 No accounts have been assigned to you yet. Contact your administrator.
               </p>
             )}
@@ -929,10 +1012,10 @@ export default function App() {
         {/* Footer */}
         {accounts.length > 0 && (
           <div className="mt-6 text-center">
-            <p className="text-xs text-gray-600">
+            <p className="text-xs text-slate-600">
               {isSuperAdmin
-                ? 'Codes refresh every 30 seconds • Click code to copy • Paste URLs to quick-import'
-                : 'Codes refresh every 30 seconds • Click code to copy'
+                ? 'Codes generated server-side • Click code to copy • Paste URLs to quick-import'
+                : 'Codes generated server-side • Click code to copy'
               }
             </p>
           </div>
@@ -948,8 +1031,12 @@ export default function App() {
         <AddAccountModal onAdd={handleAddAccount} onClose={() => setShowAddModal(false)} />
       )}
 
-      {exportAccount && isSuperAdmin && (
-        <ExportModal account={exportAccount} onClose={() => setExportAccount(null)} />
+      {exportPayload && isSuperAdmin && (
+        <ExportModal
+          account={exportPayload.account}
+          uri={exportPayload.uri}
+          onClose={() => setExportPayload(null)}
+        />
       )}
 
       {showAdminPanel && isSuperAdmin && (
