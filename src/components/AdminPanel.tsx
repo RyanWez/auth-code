@@ -11,6 +11,7 @@ import {
     type ManageUserAction,
     type UserSessionInfo,
 } from '../lib/auth';
+import UserAvatar from './UserAvatar';
 
 const MIN_PASSWORD_LENGTH = 12;
 
@@ -605,9 +606,7 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
                                             {/* Col 1: Account Identity */}
                                             <div className="lg:col-span-4 flex items-center gap-3 min-w-0">
                                                 <div className="relative shrink-0">
-                                                    <div className="w-9 h-9 rounded-lg bg-slate-800/90 border border-slate-700/60 flex items-center justify-center text-xs font-bold text-slate-200 uppercase">
-                                                        {u.email[0] || '?'}
-                                                    </div>
+                                                    <UserAvatar email={u.email} style={u.avatar_style} size={36} />
                                                     <span
                                                         className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[#0f131f] ${
                                                             u.is_online ? 'bg-emerald-400' : 'bg-slate-600'

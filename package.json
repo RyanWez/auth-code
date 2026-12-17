@@ -15,6 +15,7 @@
     "@dnd-kit/utilities": "^3.2.2",
     "@fontsource/inter": "^5.2.8",
     "@fontsource/jetbrains-mono": "^5.2.8",
+    "@originkit/avatars": "^0.3.0",
     "@supabase/supabase-js": "^2.98.0",
     "@types/qrcode": "^1.5.6",
     "clsx": "2.1.1",

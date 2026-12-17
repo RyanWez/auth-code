@@ -11,6 +11,11 @@ import { supabase } from './supabase';
 import { clearAllLocalVaultData, type RevocationReason } from './storage';
 import { sanitizeThemeSettings, type VaultThemeSettings } from './themeSettings';
 import type { User } from '@supabase/supabase-js';
+import {
+    isAvatarStyleId,
+    DEFAULT_AVATAR_STYLE,
+    type AvatarStyleId,
+} from './avatar';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -38,6 +43,7 @@ export interface ManagedUser {
     last_ip: string | null;
     last_seen_at: string | null;
     created_at: string;
+    avatar_style: string | null;
     is_online: boolean;
     sessions: UserSessionInfo[];
 }
@@ -49,6 +55,7 @@ export interface RevocationNotice {
 
 interface ProfileCheckResult {
     role: UserRole;
+    avatar_style: AvatarStyleId;
     status: AccountStatus;
     status_reason: string | null;
     force_logout_after: string | null;
@@ -57,6 +64,8 @@ interface ProfileCheckResult {
 interface AuthState {
     user: User | null;
     role: UserRole | null;
+    avatarStyle: AvatarStyleId;
+    setAvatarStyle: (style: AvatarStyleId) => Promise<string | null>;
     loading: boolean;
     realtimeConnected: boolean;
     vaultRefreshTick: number;
@@ -113,7 +122,7 @@ async function fetchProfileAccess(userId: string): Promise<{
     try {
         const { data, error } = await supabase
             .from('profiles')
-            .select('role, status, status_reason, force_logout_after')
+            .select('role, status, status_reason, force_logout_after, avatar_style')
             .eq('id', userId)
             .maybeSingle();
 
@@ -132,6 +141,9 @@ async function fetchProfileAccess(userId: string): Promise<{
         return {
             profile: {
                 role: data.role,
+                avatar_style: isAvatarStyleId(data.avatar_style)
+                    ? data.avatar_style
+                    : DEFAULT_AVATAR_STYLE,
                 status,
                 status_reason: typeof data.status_reason === 'string' ? data.status_reason : null,
                 force_logout_after: typeof data.force_logout_after === 'string' ? data.force_logout_after : null,
@@ -209,6 +221,8 @@ async function extractEdgeFunctionError(error: unknown, fallback: string): Promi
 export function AuthProvider({ children }: { children: ReactNode }) {
     const [user, setUser] = useState<User | null>(null);
     const [role, setRole] = useState<UserRole | null>(null);
+    const [avatarStyle, setAvatarStyleState] =
+        useState<AvatarStyleId>(DEFAULT_AVATAR_STYLE);
     const [loading, setLoading] = useState(true);
     const [realtimeConnected, setRealtimeConnected] = useState(false);
     const [vaultRefreshTick, setVaultRefreshTick] = useState(0);
@@ -227,6 +241,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setRealtimeConnected(false);
         setUser(null);
         setRole(null);
+        setAvatarStyleState(DEFAULT_AVATAR_STYLE);
         if (signOutSupabase) {
             try {
                 await supabase.auth.signOut();
@@ -287,6 +302,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 } else if (profile) {
                     setUser(userData.user);
                     setRole(profile.role);
+                    setAvatarStyleState(profile.avatar_style);
                 }
             } catch {
                 if (mounted) {
@@ -315,6 +331,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 setRealtimeConnected(false);
                 setUser(null);
                 setRole(null);
+                setAvatarStyleState(DEFAULT_AVATAR_STYLE);
                 return;
             }
 
@@ -338,6 +355,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 } else if (profile) {
                     setUser(nextUser);
                     setRole(profile.role);
+                    setAvatarStyleState(profile.avatar_style);
                 }
             }, 0);
         });
@@ -381,9 +399,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
                     const status: AccountStatus =
                         next.status === 'disabled' || next.status === 'banned' ? next.status : 'active';
+                    if (isAvatarStyleId(next.avatar_style)) {
+                        setAvatarStyleState(next.avatar_style);
+                    }
                     const revoked = checkProfileRevocation(
                         {
                             role: isValidRole(next.role) ? next.role : role,
+                            avatar_style: isAvatarStyleId(next.avatar_style)
+                                ? next.avatar_style
+                                : DEFAULT_AVATAR_STYLE,
                             status,
                             status_reason: typeof next.status_reason === 'string' ? next.status_reason : null,
                             force_logout_after:
@@ -474,12 +498,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
                 setUser(data.user);
                 setRole(profile.role);
+                setAvatarStyleState(profile.avatar_style);
                 return null;
             } finally {
                 loginInProgressRef.current = false;
             }
         },
         [resetSessionState]
+    );
+
+    // Change own avatar style (RPC can only touch avatar_style)
+    const setAvatarStyle = useCallback(
+        async (style: AvatarStyleId): Promise<string | null> => {
+            const previous = avatarStyle;
+            setAvatarStyleState(style);
+            const { error } = await supabase.rpc('set_avatar_style', {
+                p_style: style,
+            });
+            if (error) {
+                setAvatarStyleState(previous);
+                return 'Failed to save avatar style. Please try again.';
+            }
+            return null;
+        },
+        [avatarStyle]
     );
 
     // Logout
@@ -586,6 +628,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             value={{
                 user,
                 role,
+                avatarStyle,
+                setAvatarStyle,
                 loading,
                 realtimeConnected,
                 vaultRefreshTick,

@@ -26,6 +26,7 @@ import {
   Pause,
   Play,
   Clock,
+  Palette,
 } from 'lucide-react';
 import {
   type NewAccount,
@@ -55,6 +56,7 @@ import { useAuth } from './lib/auth';
 import AccountCard from './components/AccountCard';
 import BackgroundEngine from './components/backgrounds/BackgroundEngine';
 import LoginPage from './components/LoginPage';
+import UserAvatar from './components/UserAvatar';
 
 // Code-split heavy modals & tools so initial load stays ultra-fast
 const Scanner = lazy(() => import('./components/Scanner'));
@@ -62,6 +64,7 @@ const ExportModal = lazy(() => import('./components/ExportModal'));
 const AdminPanel = lazy(() => import('./components/AdminPanel'));
 const BackgroundPickerModal = lazy(() => import('./components/BackgroundPickerModal'));
 const SortableAccountGrid = lazy(() => import('./components/SortableAccountGrid'));
+const AvatarPicker = lazy(() => import('./components/AvatarPicker'));
 
 // ── AddAccountModal Component ──────────────────────────────────────────────
 
@@ -375,6 +378,8 @@ export default function App() {
     liveThemeSettings,
     handleSessionRevoked,
     logout,
+    avatarStyle,
+    setAvatarStyle,
   } = useAuth();
 
   const [accounts, setAccounts] = useState<VaultAccountCode[]>([]);
@@ -382,6 +387,8 @@ export default function App() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [showAdminPanel, setShowAdminPanel] = useState(false);
   const [showBgPicker, setShowBgPicker] = useState(false);
+  const [showUserMenu, setShowUserMenu] = useState(false);
+  const [showAvatarPicker, setShowAvatarPicker] = useState(false);
   const [exportPayload, setExportPayload] = useState<{
     account: { issuer: string; name: string };
     uri: string;
@@ -955,13 +962,8 @@ export default function App() {
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-400 truncate leading-tight mt-0.5">
-                    {isSuperAdmin ? (
-                      <span className="text-amber-300/90">
-                        Super Admin{user.email ? ` · ${user.email}` : ''}
-                      </span>
-                    ) : (
-                      <span>{user.email}</span>
-                    )}
+                    {accounts.length} account{accounts.length !== 1 ? 's' : ''}
+                    {isSuperAdmin ? ' · Super Admin' : ''}
                   </p>
                 </div>
               </div>
@@ -1063,62 +1065,132 @@ export default function App() {
                   </button>
                 )}
 
-                {/* Super Admin Controls */}
+                {/* Add account (Super Admin) */}
                 {isSuperAdmin && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setShowBgPicker(true)}
-                      aria-label="Backdrop Studio"
-                      title="Choose global background animation"
-                      className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-400/25 text-cyan-200 text-xs font-medium rounded-xl transition-colors"
-                    >
-                      <Sparkles size={14} />
-                      <span className="hidden lg:inline">Backdrop</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowAdminPanel(true)}
-                      aria-label="Admin Console"
-                      title="Open Admin Console"
-                      className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-400/25 text-amber-200 text-xs font-medium rounded-xl transition-colors"
-                    >
-                      <Users size={14} />
-                      <span className="hidden lg:inline">Admin</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowScanner(true)}
-                      aria-label="Import QR Code"
-                      title="Import from QR code"
-                      className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] text-slate-200 text-xs font-medium rounded-xl transition-colors"
-                    >
-                      <ScanLine size={14} />
-                      <span className="hidden sm:inline">Import</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowAddModal(true)}
-                      aria-label="Add Account"
-                      title="Add account manually"
-                      className="flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 text-xs font-semibold rounded-xl shadow-md shadow-emerald-950/30 transition-all"
-                    >
-                      <Plus size={15} strokeWidth={2.5} />
-                      <span className="hidden sm:inline">Add</span>
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddModal(true)}
+                    aria-label="Add Account"
+                    title="Add account manually"
+                    className="flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 text-xs font-semibold rounded-xl shadow-md shadow-emerald-950/30 transition-all"
+                  >
+                    <Plus size={15} strokeWidth={2.5} />
+                    <span className="hidden sm:inline">Add</span>
+                  </button>
                 )}
 
-                {/* Sign out */}
-                <button
-                  type="button"
-                  onClick={logout}
-                  aria-label="Sign out"
-                  title="Sign out"
-                  className="p-2 bg-white/[0.04] hover:bg-red-500/15 border border-white/[0.08] hover:border-red-500/30 text-slate-400 hover:text-red-300 rounded-xl transition-colors"
-                >
-                  <LogOut size={15} />
-                </button>
+                {/* User avatar menu */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setShowUserMenu((open) => !open)}
+                    aria-label="Account menu"
+                    aria-haspopup="menu"
+                    aria-expanded={showUserMenu}
+                    title={user.email ?? 'Account'}
+                    className="rounded-full ring-2 ring-white/15 hover:ring-emerald-400/50 transition-shadow"
+                  >
+                    <UserAvatar
+                      email={user.email ?? ''}
+                      style={avatarStyle}
+                      size={34}
+                    />
+                  </button>
+                  {showUserMenu && (
+                    <>
+                      <div
+                        className="fixed inset-0 z-40"
+                        onClick={() => setShowUserMenu(false)}
+                      />
+                      <div
+                        role="menu"
+                        className="absolute right-0 top-[calc(100%+8px)] z-50 w-60 bg-[#0b101d] border border-white/10 rounded-2xl shadow-2xl p-2 animate-fade-in"
+                      >
+                        <div className="flex items-center gap-2.5 px-2.5 py-2 border-b border-white/[0.07] mb-1">
+                          <UserAvatar
+                            email={user.email ?? ''}
+                            style={avatarStyle}
+                            size={38}
+                          />
+                          <div className="min-w-0">
+                            <p className="text-[13px] font-medium text-white truncate">
+                              {user.email}
+                            </p>
+                            <p
+                              className={`text-[11px] ${isSuperAdmin ? 'text-amber-300' : 'text-slate-400'}`}
+                            >
+                              {isSuperAdmin ? 'Super Admin' : 'User'}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setShowUserMenu(false);
+                            setShowAvatarPicker(true);
+                          }}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] text-slate-200 hover:bg-white/[0.06] transition-colors text-left"
+                        >
+                          <Palette size={15} className="text-slate-400" />
+                          Avatar style
+                        </button>
+                        {isSuperAdmin && (
+                          <>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setShowUserMenu(false);
+                                setShowBgPicker(true);
+                              }}
+                              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] text-slate-200 hover:bg-white/[0.06] transition-colors text-left"
+                            >
+                              <Sparkles size={15} className="text-cyan-300" />
+                              Backdrop
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setShowUserMenu(false);
+                                setShowAdminPanel(true);
+                              }}
+                              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] text-slate-200 hover:bg-white/[0.06] transition-colors text-left"
+                            >
+                              <Users size={15} className="text-amber-300" />
+                              Admin Console
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setShowUserMenu(false);
+                                setShowScanner(true);
+                              }}
+                              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] text-slate-200 hover:bg-white/[0.06] transition-colors text-left"
+                            >
+                              <ScanLine size={15} className="text-slate-400" />
+                              Import QR Code
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setShowUserMenu(false);
+                            logout();
+                          }}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] text-rose-300 hover:bg-rose-500/10 transition-colors text-left border-t border-white/[0.07] mt-1 pt-2.5"
+                        >
+                          <LogOut size={15} />
+                          Sign out
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -1325,6 +1397,14 @@ export default function App() {
 
         {/* Code-split Modals */}
         <Suspense fallback={null}>
+          {showAvatarPicker && user.email && (
+            <AvatarPicker
+              email={user.email}
+              currentStyle={avatarStyle}
+              onSelect={setAvatarStyle}
+              onClose={() => setShowAvatarPicker(false)}
+            />
+          )}
           {showScanner && isSuperAdmin && (
             <Scanner onImport={handleImport} onClose={() => setShowScanner(false)} />
           )}

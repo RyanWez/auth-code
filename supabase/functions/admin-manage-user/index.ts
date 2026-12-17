@@ -48,7 +48,7 @@ Deno.serve(async (req: Request) => {
         serviceClient
           .from('profiles')
           .select(
-            'id, email, role, status, status_reason, force_logout_after, banned_at, last_ip, last_seen_at, created_at'
+            'id, email, role, status, status_reason, force_logout_after, banned_at, last_ip, last_seen_at, created_at, avatar_style'
           )
           .order('created_at', { ascending: false }),
         serviceClient
