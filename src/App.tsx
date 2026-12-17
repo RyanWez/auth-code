@@ -1088,12 +1088,12 @@ export default function App() {
                     aria-haspopup="menu"
                     aria-expanded={showUserMenu}
                     title={user.email ?? 'Account'}
-                    className="rounded-full ring-2 ring-white/15 hover:ring-emerald-400/50 transition-shadow"
+                    className="rounded-2xl transition-transform hover:scale-105 active:scale-95"
                   >
                     <UserAvatar
                       email={user.email ?? ''}
                       style={avatarStyle}
-                      size={34}
+                      size={40}
                     />
                   </button>
                   {showUserMenu && (

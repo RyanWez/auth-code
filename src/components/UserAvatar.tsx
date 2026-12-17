@@ -45,7 +45,7 @@ export default function UserAvatar({
     return (
         <Suspense fallback={fallback}>
             <span
-                className={`inline-flex shrink-0 overflow-hidden rounded-full ${className}`}
+                className={`inline-flex shrink-0 ${className}`}
                 style={{ width: size, height: size }}
             >
                 <LiveAvatar
