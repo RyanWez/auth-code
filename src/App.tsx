@@ -935,7 +935,7 @@ export default function App() {
             The blur area is only the pill itself; the old full-width blurred
             header + login card were what hung Windows Chrome. */}
         <header className="sticky top-0 z-30 pt-[max(0.75rem,env(safe-area-inset-top))] px-3 sm:px-6 lg:px-8">
-          <div className="max-w-7xl mx-auto bg-white/[0.06] backdrop-blur-xl backdrop-saturate-150 border border-white/[0.14] rounded-[28px] shadow-[0_20px_50px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.14)] px-3 sm:px-4 overflow-hidden">
+          <div className="max-w-7xl mx-auto bg-white/[0.06] backdrop-blur-xl backdrop-saturate-150 border border-white/[0.14] rounded-[28px] shadow-[0_20px_50px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.14)] px-3 sm:px-4">
             <div className="min-h-16 py-2.5 flex items-center justify-between gap-3">
               {/* Brand & Identity */}
               <div className="flex items-center gap-3 min-w-0 shrink">
@@ -1226,7 +1226,7 @@ export default function App() {
                 </div>
               </div>
             )}
-            <div className="-mx-3 sm:-mx-4">
+            <div className="-mx-3 sm:-mx-4 rounded-b-[28px] overflow-hidden">
               <GlobalProgressBar serverOffsetMs={serverOffsetMs} />
             </div>
           </div>
