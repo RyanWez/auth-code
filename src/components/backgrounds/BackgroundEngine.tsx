@@ -72,7 +72,7 @@ export default function BackgroundEngine({ settings, paused }: BackgroundEngineP
           <OriginKitFrondBurst
             background="#02080A"
             direction="toTop"
-            density={isMobile ? 450 : 800}
+            density={isMobile ? 350 : 550}
             speed={effectivePaused ? 0 : 50}
             advanced={FROND_ADVANCED}
             style={FROND_STYLE}

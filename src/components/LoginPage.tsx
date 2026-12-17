@@ -86,7 +86,7 @@ export default function LoginPage({ themeSettings, bgPaused, onTogglePause }: Lo
                 )}
 
                 {/* Glassmorphic Login Card */}
-                <div className="bg-[#0a0f1c]/80 border border-white/[0.09] rounded-2xl shadow-2xl shadow-black/60 backdrop-blur-2xl overflow-hidden">
+                <div className="bg-[#0a0f1c]/95 border border-white/[0.09] rounded-2xl shadow-2xl shadow-black/60 overflow-hidden">
                     {/* Header */}
                     <div className="px-6 py-5 border-b border-white/[0.06]">
                         <h2 className="text-base font-semibold text-white flex items-center gap-2">

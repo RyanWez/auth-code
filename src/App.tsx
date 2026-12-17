@@ -931,9 +931,11 @@ export default function App() {
         {/* Lazy-loaded Background Animation Layer */}
         <BackgroundEngine settings={activeThemeSettings} paused={bgPaused} />
 
-        {/* Sticky Full-Width Glassmorphic Command Header */}
-        <header className="sticky top-0 z-30 bg-[#060911]/75 backdrop-blur-2xl border-b border-white/[0.07] pt-[env(safe-area-inset-top)]">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        {/* Floating glass pill navigation bar (Apple-style blur + saturate).
+            The blur area is only the pill itself; the old full-width blurred
+            header + login card were what hung Windows Chrome. */}
+        <header className="sticky top-0 z-30 pt-[max(0.75rem,env(safe-area-inset-top))] px-3 sm:px-6 lg:px-8">
+          <div className="max-w-7xl mx-auto bg-white/[0.06] backdrop-blur-xl backdrop-saturate-150 border border-white/[0.14] rounded-[28px] shadow-[0_20px_50px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.14)] px-3 sm:px-4 overflow-hidden">
             <div className="min-h-16 py-2.5 flex items-center justify-between gap-3">
               {/* Brand & Identity */}
               <div className="flex items-center gap-3 min-w-0 shrink">
@@ -988,7 +990,7 @@ export default function App() {
                     }}
                     placeholder="Search accounts or issuers..."
                     aria-label="Search accounts"
-                    className="w-full bg-white/[0.04] hover:bg-white/[0.06] focus:bg-black/50 border border-white/[0.08] focus:border-emerald-400/50 rounded-xl pl-9 pr-20 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 transition-all"
+                    className="w-full bg-white/[0.04] hover:bg-white/[0.06] focus:bg-black/50 border border-white/[0.08] focus:border-emerald-400/50 rounded-full pl-9 pr-20 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 transition-all"
                   />
                   <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
                     {searchQuery ? (
@@ -1022,7 +1024,7 @@ export default function App() {
 
                 {/* Grid / Compact View Toggle */}
                 {accounts.length > 0 && (
-                  <div className="hidden sm:inline-flex items-center p-0.5 rounded-xl bg-white/[0.04] border border-white/[0.08]">
+                  <div className="hidden sm:inline-flex items-center p-0.5 rounded-full bg-white/[0.04] border border-white/[0.08]">
                     <button
                       type="button"
                       onClick={() => handleChangeViewMode('grid')}
@@ -1059,7 +1061,7 @@ export default function App() {
                     onClick={toggleBgPaused}
                     aria-label={bgPaused ? 'Play background animation' : 'Pause background animation'}
                     title={bgPaused ? 'Play background animation' : 'Pause background animation'}
-                    className="p-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-slate-300 hover:text-white transition-colors"
+                    className="p-2 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-slate-300 hover:text-white transition-colors"
                   >
                     {bgPaused ? <Play size={15} /> : <Pause size={15} />}
                   </button>
@@ -1072,7 +1074,7 @@ export default function App() {
                     onClick={() => setShowAddModal(true)}
                     aria-label="Add Account"
                     title="Add account manually"
-                    className="flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 text-xs font-semibold rounded-xl shadow-md shadow-emerald-950/30 transition-all"
+                    className="flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 text-xs font-semibold rounded-full shadow-md shadow-emerald-950/30 transition-all"
                   >
                     <Plus size={15} strokeWidth={2.5} />
                     <span className="hidden sm:inline">Add</span>
@@ -1209,7 +1211,7 @@ export default function App() {
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search accounts..."
                     aria-label="Search accounts"
-                    className="w-full bg-white/[0.05] border border-white/[0.09] focus:border-emerald-400/50 rounded-xl pl-9 pr-10 py-2.5 text-base text-white placeholder-slate-500 focus:outline-none transition-colors"
+                    className="w-full bg-white/[0.05] border border-white/[0.09] focus:border-emerald-400/50 rounded-full pl-9 pr-10 py-2.5 text-base text-white placeholder-slate-500 focus:outline-none transition-colors"
                   />
                   {searchQuery && (
                     <button
@@ -1224,9 +1226,10 @@ export default function App() {
                 </div>
               </div>
             )}
+            <div className="-mx-3 sm:-mx-4">
+              <GlobalProgressBar serverOffsetMs={serverOffsetMs} />
+            </div>
           </div>
-
-          <GlobalProgressBar serverOffsetMs={serverOffsetMs} />
         </header>
 
         {/* Main Full-Width Vault Workspace */}
