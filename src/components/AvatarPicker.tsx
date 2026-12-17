@@ -1,7 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Loader2, X } from 'lucide-react';
-import { AVATAR_STYLES, type AvatarStyleId } from '../lib/avatar';
-import UserAvatar from './UserAvatar';
+import {
+    AVATAR_STYLES,
+    getAvatarSrc,
+    type AvatarStyleId,
+} from '../lib/avatar';
 
 interface AvatarPickerProps {
     email: string;
@@ -77,10 +80,9 @@ export default function AvatarPicker({
                                         : 'bg-white/[0.03] border-white/[0.08] hover:bg-white/[0.07] hover:border-white/20'
                                 } disabled:opacity-60`}
                             >
-                                <UserAvatar
+                                <StaticAvatarPreview
                                     email={email}
                                     style={style.id}
-                                    size={40}
                                 />
                                 <span className="text-[11px] text-slate-300 leading-none">
                                     {style.label}
@@ -111,5 +113,45 @@ export default function AvatarPicker({
                 </p>
             </div>
         </div>
+    );
+}
+
+
+/** Static SVG preview — 18 live (WebGL) avatars at once would be heavy. */
+function StaticAvatarPreview({
+    email,
+    style,
+}: {
+    email: string;
+    style: AvatarStyleId;
+}) {
+    const [src, setSrc] = useState<string | null>(null);
+    useEffect(() => {
+        let cancelled = false;
+        getAvatarSrc(style, email)
+            .then((value) => {
+                if (!cancelled) setSrc(value);
+            })
+            .catch(() => undefined);
+        return () => {
+            cancelled = true;
+        };
+    }, [style, email]);
+    if (!src) {
+        return (
+            <span className="inline-flex w-10 h-10 items-center justify-center rounded-full bg-slate-800 text-slate-400 text-sm font-bold uppercase">
+                {email[0] || '?'}
+            </span>
+        );
+    }
+    return (
+        <img
+            src={src}
+            alt=""
+            width={40}
+            height={40}
+            className="rounded-full"
+            draggable={false}
+        />
     );
 }

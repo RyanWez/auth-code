@@ -18,6 +18,9 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (!id.includes("node_modules")) return;
+          // Originkit avatars stay in their own lazy chunk ("/react/" below
+          // would otherwise swallow @originkit/avatars/react into vendor-react).
+          if (id.includes("@originkit/")) return;
           if (id.includes("@supabase/")) return "vendor-supabase";
           if (id.includes("motion") || id.includes("framer-motion")) return "vendor-motion";
           if (id.includes("@dnd-kit/")) return "vendor-dnd";
