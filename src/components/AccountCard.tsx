@@ -101,7 +101,6 @@ function AccountCard({
   const period = account.period > 0 ? account.period : 30;
   const elapsed = nowSec % period;
   const timeLeft = Math.max(1, Math.ceil(period - elapsed));
-  const remainingRatio = Math.max(0, Math.min(1, (period - elapsed) / period));
   const isLow = timeLeft <= 5;
 
   const displayName = account.issuer || account.name || 'Unknown';
@@ -168,12 +167,12 @@ function AccountCard({
       onPointerMove={handlePointerMove}
       onClick={() => void handleCopy()}
       data-copied={copyState === 'copied' ? '' : undefined}
-      className={`vault-card-spotlight group relative overflow-hidden rounded-2xl border backdrop-blur-xl transition-all duration-200 cursor-pointer select-none ${
+      className={`vault-card-spotlight group relative overflow-hidden rounded-2xl border backdrop-blur-md transition-all duration-200 cursor-pointer select-none ${
         copyState === 'copied'
           ? 'bg-emerald-950/45 border-emerald-400/55 shadow-lg shadow-emerald-950/40'
           : copyState === 'failed'
             ? 'bg-red-950/35 border-red-400/45'
-            : 'bg-[#0b101d]/80 hover:bg-[#0f1628]/90 border-white/[0.07] hover:border-emerald-400/30 hover:shadow-xl hover:shadow-black/40'
+            : 'bg-[#0b101d]/70 hover:bg-[#0e1526]/85 border-white/[0.06] hover:border-white/[0.14]'
       }`}
     >
       {/* Accessible live region outside button */}
@@ -181,7 +180,7 @@ function AccountCard({
         {liveMessage}
       </span>
 
-      <div className={isCompact ? 'px-3.5 py-2.5' : 'p-4 pb-4.5'}>
+      <div className={isCompact ? 'px-3.5 py-2.5' : 'p-4'}>
         {isCompact ? (
           /* ── Compact List Row ─────────────────────────────────────────────── */
           <div className="flex items-center gap-3">
@@ -283,7 +282,7 @@ function AccountCard({
           </div>
         ) : (
           /* ── Modern Bento Grid Card ──────────────────────────────────────── */
-          <div className="flex flex-col gap-3.5">
+          <div className="flex flex-col gap-3">
             {/* Top Header Row */}
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -414,14 +413,9 @@ function AccountCard({
                       initial={{ opacity: 0 }}
                       animate={{ opacity: 1 }}
                       exit={{ opacity: 0 }}
-                      className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-mono tabular-nums transition-colors ${
-                        isLow
-                          ? 'bg-amber-500/12 border-amber-400/30 text-amber-300'
-                          : 'bg-white/[0.03] border-white/[0.06] text-slate-400 group-hover:border-emerald-400/30 group-hover:text-emerald-300'
-                      }`}
+                      className="inline-flex items-center p-1.5 rounded-lg text-slate-500 group-hover:text-emerald-300 transition-colors"
                     >
-                      <Copy size={11} className="opacity-70 group-hover:opacity-100" aria-hidden="true" />
-                      <span>{timeLeft}s</span>
+                      <Copy size={14} aria-hidden="true" />
                     </motion.span>
                   )}
                 </AnimatePresence>
@@ -431,19 +425,6 @@ function AccountCard({
         )}
       </div>
 
-      {/* Razor-thin synchronized progress bar along bottom edge */}
-      <div className="absolute inset-x-0 bottom-0 h-[2px] bg-white/[0.04]">
-        <div
-          className={`h-full transition-[width,background-color] duration-1000 ease-linear ${
-            copyState === 'copied'
-              ? 'bg-emerald-300'
-              : isLow
-                ? 'bg-amber-400'
-                : 'bg-gradient-to-r from-emerald-500/80 to-cyan-400/80'
-          }`}
-          style={{ width: `${(remainingRatio * 100).toFixed(2)}%` }}
-        />
-      </div>
     </div>
   );
 }
