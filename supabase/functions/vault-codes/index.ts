@@ -2,7 +2,7 @@ import {
   getCorsHeaders,
   jsonResponse,
   requireActiveSession,
-  recordUserSession,
+  recordUserSessionThrottled,
 } from '../_shared/adminAuth.ts';
 import {
   decryptVaultAccounts,
@@ -27,10 +27,11 @@ Deno.serve(async (req: Request) => {
     return errorResponse!;
   }
 
-  const { caller, serviceClient, ip, userAgent } = context;
+  const { profile, serviceClient, ip, userAgent } = context;
 
-  // Record current IP & activity in background (non-blocking)
-  recordUserSession(serviceClient, caller.id, ip, userAgent, true);
+  // Record current IP & activity in background (non-blocking, throttled
+  // to at most one write per 5 minutes — see adminAuth.ts)
+  void recordUserSessionThrottled(serviceClient, profile, ip, userAgent);
 
   const { data: rows, error } = await serviceClient
     .from('shared_accounts')
@@ -103,7 +104,14 @@ Deno.serve(async (req: Request) => {
   const nowMs = Date.now();
   const safeAccounts: SafeOTPCodeAccount[] = await Promise.all(
     decryptedAccounts.map(async (account) => {
+      const period = account.period > 0 ? account.period : 30;
       const { code, timeLeft } = await generateOtpCode(account, nowMs);
+      // Prefetch the next period's code so clients can roll over locally
+      // and only call this function every other period (60s, not 30s).
+      const { code: nextCode } =
+        account.type === 'hotp'
+          ? { code }
+          : await generateOtpCode(account, nowMs + period * 1000);
       // NEVER include secretBase32 in the response!
       return {
         id: account.id,
@@ -112,8 +120,9 @@ Deno.serve(async (req: Request) => {
         algorithm: account.algorithm || 'SHA1',
         digits: account.digits === 8 ? 8 : 6,
         type: account.type === 'hotp' ? 'hotp' : 'totp',
-        period: account.period > 0 ? account.period : 30,
+        period,
         code,
+        nextCode,
         timeLeft,
       };
     })

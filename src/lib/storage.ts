@@ -10,8 +10,9 @@
 
 import type { NewAccount } from './migration';
 import { supabase } from './supabase';
-import type { RevocationReason } from './sessionStream';
 import { sanitizeThemeSettings, type VaultThemeSettings } from './themeSettings';
+
+export type RevocationReason = 'kicked' | 'disabled' | 'banned' | 'deleted' | 'unauthorized';
 
 export interface VaultAccountCode {
   id: string;
@@ -22,6 +23,9 @@ export interface VaultAccountCode {
   type: 'totp' | 'hotp';
   period: number;
   code: string;
+  /** Code for the next TOTP period, prefetched so the client only needs to
+   *  call the server every other period (60s instead of 30s). */
+  nextCode?: string;
   timeLeft: number;
 }
 

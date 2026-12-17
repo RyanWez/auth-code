@@ -3,13 +3,15 @@ import {
   jsonResponse,
   requireSuperAdmin,
   isValidUuid,
-  recordUserSession,
+  recordUserSessionThrottled,
   type ProfileRecord,
 } from '../_shared/adminAuth.ts';
 
 type ManageAction = 'list' | 'kick' | 'disable' | 'ban' | 'activate';
 
-const ONLINE_WINDOW_MS = 75_000;
+// Session activity is recorded at most once per 5 minutes (quota
+// optimization), so "online" means "active within the last 7 minutes".
+const ONLINE_WINDOW_MS = 7 * 60_000;
 
 Deno.serve(async (req: Request) => {
   const corsHeaders = getCorsHeaders(req);
@@ -27,8 +29,8 @@ Deno.serve(async (req: Request) => {
     return errorResponse!;
   }
 
-  const { caller, serviceClient, ip, userAgent } = context;
-  recordUserSession(serviceClient, caller.id, ip, userAgent, true);
+  const { caller, profile, serviceClient, ip, userAgent } = context;
+  void recordUserSessionThrottled(serviceClient, profile, ip, userAgent);
 
   let body: { action?: unknown; userId?: unknown; reason?: unknown };
   try {
@@ -52,7 +54,10 @@ Deno.serve(async (req: Request) => {
         serviceClient
           .from('user_sessions')
           .select('id, user_id, ip_address, user_agent, first_seen_at, last_seen_at, is_online')
-          .order('last_seen_at', { ascending: false }),
+          .order('last_seen_at', { ascending: false })
+          // Bound the payload: session history grows per-IP forever,
+          // the panel only needs recent activity.
+          .limit(500),
       ]);
 
     if (profilesErr) {

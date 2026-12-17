@@ -136,10 +136,13 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
         if (role !== 'super_admin') return;
         void fetchUsers(false);
 
-        // Auto-refresh online status & IPs every 20s while console is open
+        // Auto-refresh online status & IPs every 60s while console is open
+        // (paused while the tab is hidden to save Supabase quota)
         const interval = setInterval(() => {
-            void fetchUsers(true);
-        }, 20_000);
+            if (document.visibilityState === 'visible') {
+                void fetchUsers(true);
+            }
+        }, 60_000);
 
         return () => clearInterval(interval);
     }, [role, fetchUsers]);
@@ -609,7 +612,7 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
                                                         className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[#0f131f] ${
                                                             u.is_online ? 'bg-emerald-400' : 'bg-slate-600'
                                                         }`}
-                                                        title={u.is_online ? 'Online via SSE' : 'Offline'}
+                                                        title={u.is_online ? 'Online (active in last 7 min)' : 'Offline'}
                                                     />
                                                 </div>
 

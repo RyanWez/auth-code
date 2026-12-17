@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useState, useRef, useEffect, type PointerEvent as ReactPointerEvent } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Check, Copy, GripVertical, QrCode, Trash2, AlertCircle } from 'lucide-react';
 import type { VaultAccountCode } from '../lib/storage';
@@ -50,7 +50,9 @@ let lastAnnouncement = '';
 
 export interface AccountCardProps {
   account: VaultAccountCode;
-  serverNowSec: number;
+  /** Offset between server clock and local clock (ms). Stable between
+   *  fetches, so memoized cards don't re-render from the parent tick. */
+  serverOffsetMs: number;
   viewMode?: VaultViewMode;
   onDelete: (id: string) => void;
   onExport: (account: VaultAccountCode) => void;
@@ -59,9 +61,9 @@ export interface AccountCardProps {
   dragAttributes?: Record<string, unknown> | null;
 }
 
-export default function AccountCard({
+function AccountCard({
   account,
-  serverNowSec,
+  serverOffsetMs,
   viewMode = 'grid',
   onDelete,
   onExport,
@@ -84,8 +86,20 @@ export default function AccountCard({
     };
   }, []);
 
+  // Own 1s countdown tick (paused while tab hidden) so the parent App
+  // doesn't re-render the whole grid twice a second.
+  const [nowSec, setNowSec] = useState(() => (Date.now() + serverOffsetMs) / 1000);
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        setNowSec((Date.now() + serverOffsetMs) / 1000);
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [serverOffsetMs]);
+
   const period = account.period > 0 ? account.period : 30;
-  const elapsed = serverNowSec % period;
+  const elapsed = nowSec % period;
   const timeLeft = Math.max(1, Math.ceil(period - elapsed));
   const remainingRatio = Math.max(0, Math.min(1, (period - elapsed) / period));
   const isLow = timeLeft <= 5;
@@ -420,7 +434,7 @@ export default function AccountCard({
       {/* Razor-thin synchronized progress bar along bottom edge */}
       <div className="absolute inset-x-0 bottom-0 h-[2px] bg-white/[0.04]">
         <div
-          className={`h-full transition-[width,background-color] duration-150 ease-linear ${
+          className={`h-full transition-[width,background-color] duration-1000 ease-linear ${
             copyState === 'copied'
               ? 'bg-emerald-300'
               : isLow
@@ -433,3 +447,5 @@ export default function AccountCard({
     </div>
   );
 }
+
+export default memo(AccountCard);

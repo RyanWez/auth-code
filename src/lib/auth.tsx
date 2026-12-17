@@ -8,9 +8,8 @@ import {
     type ReactNode,
 } from 'react';
 import { supabase } from './supabase';
-import { clearAllLocalVaultData } from './storage';
-import { startSessionEventStream, type RevocationReason } from './sessionStream';
-import type { VaultThemeSettings } from './themeSettings';
+import { clearAllLocalVaultData, type RevocationReason } from './storage';
+import { sanitizeThemeSettings, type VaultThemeSettings } from './themeSettings';
 import type { User } from '@supabase/supabase-js';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -59,7 +58,7 @@ interface AuthState {
     user: User | null;
     role: UserRole | null;
     loading: boolean;
-    sseConnected: boolean;
+    realtimeConnected: boolean;
     vaultRefreshTick: number;
     liveThemeSettings: VaultThemeSettings | null;
     revocationNotice: RevocationNotice | null;
@@ -211,7 +210,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const [user, setUser] = useState<User | null>(null);
     const [role, setRole] = useState<UserRole | null>(null);
     const [loading, setLoading] = useState(true);
-    const [sseConnected, setSseConnected] = useState(false);
+    const [realtimeConnected, setRealtimeConnected] = useState(false);
     const [vaultRefreshTick, setVaultRefreshTick] = useState(0);
     const [liveThemeSettings, setLiveThemeSettings] = useState<VaultThemeSettings | null>(null);
     const [revocationNotice, setRevocationNotice] = useState<RevocationNotice | null>(null);
@@ -225,7 +224,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const resetSessionState = useCallback(async (signOutSupabase: boolean) => {
         clearAllLocalVaultData();
         tokenIssuedAtRef.current = null;
-        setSseConnected(false);
+        setRealtimeConnected(false);
         setUser(null);
         setRole(null);
         if (signOutSupabase) {
@@ -313,7 +312,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             if (event === 'SIGNED_OUT' || !session?.user) {
                 clearAllLocalVaultData();
                 tokenIssuedAtRef.current = null;
-                setSseConnected(false);
+                setRealtimeConnected(false);
                 setUser(null);
                 setRole(null);
                 return;
@@ -349,32 +348,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         };
     }, [resetSessionState, handleSessionRevoked]);
 
-    // 2. Dual Real-Time Enforcement while signed in:
-    //    (a) Authenticated SSE stream (`session-events`) for live IP presence, instant kick/ban/disable, and vault updates
-    //    (b) Supabase Realtime (`profiles` row for this user) for <100ms instant revocation push
+    // 2. Real-Time Enforcement while signed in (Supabase Realtime only):
+    //    (a) `profiles` row for this user -> instant kick/ban/disable push
+    //    (b) `app_meta` rows -> vault-changed signal + live theme settings
+    //        (see migration 003; a DB trigger mirrors shared_accounts into
+    //        app_meta, so no server-side polling is needed at all. The old
+    //        SSE `session-events` function polled the DB every 1.5s per
+    //        user and exhausted the Free-plan egress/log quotas.)
     useEffect(() => {
         if (!user || !role) {
-            setSseConnected(false);
+            setRealtimeConnected(false);
             return;
         }
 
-        const stopSse = startSessionEventStream({
-            onRevoked: (reason, message) => {
-                void handleSessionRevoked(reason, message);
-            },
-            onVaultUpdated: () => {
-                setVaultRefreshTick((tick) => tick + 1);
-            },
-            onThemeUpdated: (settings) => {
-                setLiveThemeSettings(settings);
-            },
-            onConnectionStateChange: (connected) => {
-                setSseConnected(connected);
-            },
-        });
-
         const profileChannel = supabase
-            .channel(`profile-guard-${user.id}`)
+            .channel(`profile-guard-${user.id}-${crypto.randomUUID()}`)
             .on(
                 'postgres_changes',
                 {
@@ -408,11 +396,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                     }
                 }
             )
+            .subscribe((status) => {
+                setRealtimeConnected(status === 'SUBSCRIBED');
+            });
+
+        const metaChannel = supabase
+            .channel(`app-meta-${crypto.randomUUID()}`)
+            .on(
+                'postgres_changes',
+                {
+                    event: '*',
+                    schema: 'public',
+                    table: 'app_meta',
+                },
+                (payload) => {
+                    const next = payload.new as
+                        | { id?: string; payload?: unknown }
+                        | undefined;
+                    if (!next?.id) return;
+                    if (next.id === 'vault') {
+                        setVaultRefreshTick((tick) => tick + 1);
+                    } else if (next.id === 'theme' && next.payload) {
+                        setLiveThemeSettings(sanitizeThemeSettings(next.payload));
+                    }
+                }
+            )
             .subscribe();
 
         return () => {
-            stopSse();
-            supabase.removeChannel(profileChannel);
+            setRealtimeConnected(false);
+            void supabase.removeChannel(profileChannel);
+            void supabase.removeChannel(metaChannel);
         };
     }, [user, role, handleSessionRevoked]);
 
@@ -573,7 +587,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 user,
                 role,
                 loading,
-                sseConnected,
+                realtimeConnected,
                 vaultRefreshTick,
                 liveThemeSettings,
                 revocationNotice,

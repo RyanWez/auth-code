@@ -28,27 +28,6 @@ import {
   Clock,
 } from 'lucide-react';
 import {
-  DndContext,
-  closestCenter,
-  KeyboardSensor,
-  PointerSensor,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-  type DragStartEvent,
-  DragOverlay,
-  defaultDropAnimationSideEffects,
-} from '@dnd-kit/core';
-import {
-  arrayMove,
-  SortableContext,
-  sortableKeyboardCoordinates,
-  rectSortingStrategy,
-  verticalListSortingStrategy,
-  useSortable,
-} from '@dnd-kit/sortable';
-import { CSS } from '@dnd-kit/utilities';
-import {
   type NewAccount,
   parseMigrationUrl,
   parseOtpauthUrl,
@@ -82,6 +61,7 @@ const Scanner = lazy(() => import('./components/Scanner'));
 const ExportModal = lazy(() => import('./components/ExportModal'));
 const AdminPanel = lazy(() => import('./components/AdminPanel'));
 const BackgroundPickerModal = lazy(() => import('./components/BackgroundPickerModal'));
+const SortableAccountGrid = lazy(() => import('./components/SortableAccountGrid'));
 
 // ── AddAccountModal Component ──────────────────────────────────────────────
 
@@ -322,71 +302,64 @@ function Toast({
   );
 }
 
-// ── SortableAccountWrapper ───────────────────────────────────────────────────
+// ── Isolated countdown widgets ─────────────────────────────────────────────
+// Each ticks on its own so the App/grid don't re-render twice a second.
 
-function SortableAccountWrapper({
-  account,
-  serverNowSec,
-  viewMode,
-  onDelete,
-  onExport,
-  readOnly,
-}: {
-  account: VaultAccountCode;
-  serverNowSec: number;
-  viewMode: VaultViewMode;
-  onDelete: (id: string) => void;
-  onExport: (account: VaultAccountCode) => void;
-  readOnly: boolean;
-}) {
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id: account.id });
+function useCountdown(serverOffsetMs: number, periodSec = 30) {
+  const [nowSec, setNowSec] = useState(() => (Date.now() + serverOffsetMs) / 1000);
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        setNowSec((Date.now() + serverOffsetMs) / 1000);
+      }
+    }, 500);
+    return () => clearInterval(id);
+  }, [serverOffsetMs]);
+  const elapsed = nowSec % periodSec;
+  const timeLeft = Math.max(1, Math.ceil(periodSec - elapsed));
+  const remainingPct = Math.max(0, Math.min(100, ((periodSec - elapsed) / periodSec) * 100));
+  return { timeLeft, remainingPct, isLow: timeLeft <= 5 };
+}
 
-  const style = {
-    transform: CSS.Translate.toString(transform),
-    transition,
-  };
-
-  if (isDragging) {
-    return (
-      <div
-        ref={setNodeRef}
-        style={style}
-        className="opacity-35 scale-[0.98] border-2 border-dashed border-emerald-400/45 bg-emerald-500/5 rounded-2xl transition-all duration-200 pointer-events-none"
-      >
-        <div className="invisible">
-          <AccountCard
-            account={account}
-            serverNowSec={serverNowSec}
-            viewMode={viewMode}
-            onDelete={onDelete}
-            onExport={onExport}
-            readOnly={readOnly}
-          />
-        </div>
-      </div>
-    );
-  }
-
+function GlobalCountdownPill({ serverOffsetMs }: { serverOffsetMs: number }) {
+  const { timeLeft, isLow } = useCountdown(serverOffsetMs);
   return (
-    <div ref={setNodeRef} style={style}>
-      <AccountCard
-        account={account}
-        serverNowSec={serverNowSec}
-        viewMode={viewMode}
-        onDelete={onDelete}
-        onExport={onExport}
-        readOnly={readOnly}
-        dragListeners={listeners as unknown as Record<string, unknown>}
-        dragAttributes={attributes as unknown as Record<string, unknown>}
+    <div
+      className={`hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-mono tabular-nums ${
+        isLow
+          ? 'bg-amber-500/12 border-amber-400/35 text-amber-300'
+          : 'bg-white/[0.03] border-white/[0.07] text-slate-300'
+      }`}
+      title="Global 30-second TOTP refresh cycle"
+    >
+      <Clock size={12} className={isLow ? 'text-amber-400' : 'text-emerald-400'} />
+      <span>{String(timeLeft).padStart(2, '0')}s</span>
+    </div>
+  );
+}
+
+function GlobalProgressBar({ serverOffsetMs }: { serverOffsetMs: number }) {
+  const { remainingPct, isLow } = useCountdown(serverOffsetMs);
+  return (
+    <div className="h-[2px] w-full bg-white/[0.04] overflow-hidden">
+      <div
+        className={`h-full transition-[width,background-color] duration-500 ease-linear ${
+          isLow
+            ? 'bg-gradient-to-r from-amber-500 to-orange-400 shadow-[0_0_12px_rgba(245,158,11,0.7)]'
+            : 'bg-gradient-to-r from-emerald-500 via-teal-400 to-cyan-400 shadow-[0_0_12px_rgba(16,185,129,0.55)]'
+        }`}
+        style={{ width: `${remainingPct.toFixed(2)}%` }}
       />
     </div>
+  );
+}
+
+function RefreshesIn({ serverOffsetMs }: { serverOffsetMs: number }) {
+  const { timeLeft } = useCountdown(serverOffsetMs);
+  return (
+    <span className="sm:hidden font-mono tabular-nums text-slate-300">
+      Refreshes in {timeLeft}s
+    </span>
   );
 }
 
@@ -397,7 +370,7 @@ export default function App() {
     user,
     role,
     loading: authLoading,
-    sseConnected,
+    realtimeConnected,
     vaultRefreshTick,
     liveThemeSettings,
     handleSessionRevoked,
@@ -413,11 +386,13 @@ export default function App() {
     account: { issuer: string; name: string };
     uri: string;
   } | null>(null);
-  const [serverNowSec, setServerNowSec] = useState(() => Date.now() / 1000);
+  const [serverOffsetMs, setServerOffsetMs] = useState(0);
+  const [isIdle, setIsIdle] = useState(false);
+  const isIdleRef = useRef(false);
+  const lastActivityRef = useRef(Date.now());
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeDragId, setActiveDragId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<VaultViewMode>(() => loadViewMode());
 
   // Global background settings (saved globally by Super Admin + live-preview draft + local WCAG pause)
@@ -430,15 +405,19 @@ export default function App() {
   const activeThemeSettings = previewThemeSettings ?? savedThemeSettings;
 
   const serverOffsetMsRef = useRef(0);
-  const lastBucketRef = useRef(Math.floor(Date.now() / 30_000));
+  // 30s TOTP bucket that the currently displayed codes belong to
+  const displayedBucketRef = useRef(0);
+  const accountsRef = useRef<VaultAccountCode[]>([]);
   const refreshingRef = useRef(false);
+  const rolloverTimerRef = useRef<number | null>(null);
+  const codesChannelRef = useRef<BroadcastChannel | null>(null);
   const desktopSearchRef = useRef<HTMLInputElement>(null);
   const mobileSearchRef = useRef<HTMLInputElement>(null);
 
   const isSuperAdmin = role === 'super_admin';
   const isReadOnly = role === 'user';
 
-  // Apply live SSE theme updates pushed by Super Admin
+  // Apply live theme updates pushed by Super Admin (via Realtime app_meta)
   useEffect(() => {
     if (!liveThemeSettings) return;
     setSavedThemeSettings(liveThemeSettings);
@@ -458,13 +437,6 @@ export default function App() {
     saveViewMode(mode);
   }, []);
 
-  // Sortable sensors
-  const sensors = useSensors(
-    useSensor(PointerSensor, {
-      activationConstraint: { delay: 140, tolerance: 5 },
-    }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
-  );
 
   // Show toast
   const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'info') => {
@@ -475,7 +447,31 @@ export default function App() {
     setToast(null);
   }, []);
 
-  // Fetch fresh server-generated OTP codes + synced global theme settings
+  // Apply a codes payload (from our own fetch or another tab's broadcast)
+  const applyCodesPayload = useCallback(
+    (payload: {
+      accounts: VaultAccountCode[];
+      serverTime: number;
+      themeSettings?: VaultThemeSettings;
+    }) => {
+      serverOffsetMsRef.current = payload.serverTime - Date.now();
+      setServerOffsetMs(serverOffsetMsRef.current);
+      displayedBucketRef.current = Math.floor(payload.serverTime / 30_000);
+      accountsRef.current = payload.accounts;
+      setAccounts(payload.accounts);
+      if (payload.themeSettings) {
+        setSavedThemeSettings(payload.themeSettings);
+        saveCachedThemeSettings(payload.themeSettings);
+      }
+      setLoaded(true);
+    },
+    []
+  );
+
+  // Fetch fresh server-generated OTP codes + synced global theme settings.
+  // Quota notes: the server also returns next period's code (`nextCode`),
+  // so rollovers only need a fetch every other period (60s). Fetches are
+  // broadcast to other tabs so N open tabs cost ~1 fetch, not N.
   const refreshCodes = useCallback(
     async (silent = false) => {
       if (!user || !role || refreshingRef.current) return;
@@ -492,26 +488,84 @@ export default function App() {
             showToast(`Failed to load codes: ${res.error}`, 'error');
           }
         } else {
-          serverOffsetMsRef.current = res.serverTime - Date.now();
-          lastBucketRef.current = Math.floor(res.serverTime / 30_000);
-          setAccounts(res.accounts);
-          if (res.themeSettings) {
-            setSavedThemeSettings(res.themeSettings);
-            saveCachedThemeSettings(res.themeSettings);
-          }
+          applyCodesPayload(res);
+          codesChannelRef.current?.postMessage({
+            type: 'codes',
+            accounts: res.accounts,
+            serverTime: res.serverTime,
+            themeSettings: res.themeSettings,
+          });
         }
       } finally {
         refreshingRef.current = false;
         setLoaded(true);
       }
     },
-    [user, role, handleSessionRevoked, showToast]
+    [user, role, handleSessionRevoked, showToast, applyCodesPayload]
   );
+
+  // Receive codes fetched by another tab of this app (same browser), so
+  // only one tab per browser needs to call the server each period.
+  useEffect(() => {
+    if (!user || !role || typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel('auth-vault-codes');
+    codesChannelRef.current = channel;
+    channel.onmessage = (event: MessageEvent) => {
+      const data = event.data as {
+        type?: string;
+        accounts?: VaultAccountCode[];
+        serverTime?: number;
+        themeSettings?: VaultThemeSettings;
+      } | null;
+      if (
+        data?.type === 'codes' &&
+        Array.isArray(data.accounts) &&
+        typeof data.serverTime === 'number' &&
+        Math.floor(data.serverTime / 30_000) >= displayedBucketRef.current
+      ) {
+        applyCodesPayload({
+          accounts: data.accounts,
+          serverTime: data.serverTime,
+          themeSettings: data.themeSettings,
+        });
+      }
+    };
+    return () => {
+      codesChannelRef.current = null;
+      channel.close();
+    };
+  }, [user, role, applyCodesPayload]);
+
+  // Keep accountsRef in sync for optimistic updates (delete / reorder)
+  useEffect(() => {
+    accountsRef.current = accounts;
+  }, [accounts]);
+
+  // Track user activity for the idle pause (see tick below)
+  useEffect(() => {
+    if (!user || !role) return;
+    lastActivityRef.current = Date.now();
+    const onActivity = () => {
+      lastActivityRef.current = Date.now();
+      if (isIdleRef.current) {
+        isIdleRef.current = false;
+        setIsIdle(false);
+        void refreshCodes(true);
+      }
+    };
+    const events = ['pointerdown', 'keydown', 'touchstart', 'wheel'] as const;
+    for (const e of events) window.addEventListener(e, onActivity, { passive: true });
+    return () => {
+      for (const e of events) window.removeEventListener(e, onActivity);
+    };
+  }, [user, role, refreshCodes]);
 
   // Load codes when authenticated; wipe all in-memory state immediately on sign-out
   useEffect(() => {
     if (!user || !role) {
       setAccounts([]);
+      accountsRef.current = [];
+      displayedBucketRef.current = 0;
       setLoaded(false);
       setSearchQuery('');
       setShowScanner(false);
@@ -526,30 +580,94 @@ export default function App() {
     void refreshCodes(false);
   }, [user, role, refreshCodes]);
 
-  // Refresh codes immediately when SSE broadcasts `vault_updated`
+  // Refresh codes immediately when Realtime signals the vault changed
   useEffect(() => {
     if (!user || !role || vaultRefreshTick === 0) return;
     void refreshCodes(true);
   }, [user, role, vaultRefreshTick, refreshCodes]);
 
-  // Server-synchronized countdown timer & automatic period-rollover code refresh
+  // Server-synchronized countdown timer & period-rollover handling.
+  // - Hidden tabs do nothing (no fetches, no re-renders); returning to the
+  //   tab refreshes immediately if the period moved on.
+  // - On rollover, prefetched `nextCode` is swapped in locally; the server
+  //   is only called every other period, after a small random delay so
+  //   another tab's broadcast can make the fetch unnecessary.
   useEffect(() => {
     if (!user || !role) return;
 
     const tick = () => {
+      if (document.visibilityState !== 'visible') return;
+      // Idle pause: after 10 min without interaction, stop fetching.
+      // An overlay makes the pause obvious so stale codes are never
+      // mistaken for live ones; any interaction resumes + refreshes.
+      if (Date.now() - lastActivityRef.current > 10 * 60_000) {
+        if (!isIdleRef.current) {
+          isIdleRef.current = true;
+          setIsIdle(true);
+        }
+        return;
+      }
       const syncedNowMs = Date.now() + serverOffsetMsRef.current;
-      setServerNowSec(syncedNowMs / 1000);
 
       const currentBucket = Math.floor(syncedNowMs / 30_000);
-      if (currentBucket !== lastBucketRef.current) {
-        lastBucketRef.current = currentBucket;
-        void refreshCodes(true);
+      if (currentBucket === displayedBucketRef.current) return;
+
+      const current = accountsRef.current;
+      if (current.length === 0 && displayedBucketRef.current !== 0) {
+        // Empty vault: nothing to roll over; Realtime signals new accounts
+        displayedBucketRef.current = currentBucket;
+        return;
       }
+      const canSwapLocally =
+        currentBucket === displayedBucketRef.current + 1 &&
+        current.length > 0 &&
+        current.every(
+          (a) => a.type === 'hotp' || (a.period === 30 && typeof a.nextCode === 'string')
+        );
+
+      if (canSwapLocally) {
+        const swapped = current.map((a) => ({
+          ...a,
+          code: a.nextCode ?? a.code,
+          nextCode: undefined,
+        }));
+        accountsRef.current = swapped;
+        displayedBucketRef.current = currentBucket;
+        setAccounts(swapped);
+        return;
+      }
+
+      if (rolloverTimerRef.current !== null) return;
+      rolloverTimerRef.current = window.setTimeout(
+        () => {
+          rolloverTimerRef.current = null;
+          // Another tab may have fetched + broadcast in the meantime
+          const bucketNow = Math.floor(
+            (Date.now() + serverOffsetMsRef.current) / 30_000
+          );
+          if (bucketNow !== displayedBucketRef.current) {
+            void refreshCodes(true);
+          }
+        },
+        Math.random() * 1_200
+      );
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') tick();
     };
 
     tick();
-    const interval = setInterval(tick, 200);
-    return () => clearInterval(interval);
+    const interval = setInterval(tick, 500);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (rolloverTimerRef.current !== null) {
+        clearTimeout(rolloverTimerRef.current);
+        rolloverTimerRef.current = null;
+      }
+    };
   }, [user, role, refreshCodes]);
 
   // Global keyboard shortcuts: Cmd/Ctrl+K or '/' focuses search, Escape clears
@@ -746,57 +864,23 @@ export default function App() {
     );
   }, [accounts, searchQuery]);
 
-  // Global synchronized 30s countdown state
-  const globalElapsed = serverNowSec % 30;
-  const globalTimeLeft = Math.max(1, Math.ceil(30 - globalElapsed));
-  const globalRemainingPct = Math.max(0, Math.min(100, ((30 - globalElapsed) / 30) * 100));
-  const globalIsLow = globalTimeLeft <= 5;
-
-  // Handle Drag & Drop events
-  const handleDragStart = useCallback((event: DragStartEvent) => {
-    setActiveDragId(String(event.active.id));
-  }, []);
-
-  const handleDragEnd = useCallback(
-    async (event: DragEndEvent) => {
-      setActiveDragId(null);
-      const { active, over } = event;
-      if (over && active.id !== over.id) {
-        const oldIndex = accounts.findIndex((i) => i.id === active.id);
-        const newIndex = accounts.findIndex((i) => i.id === over.id);
-        if (oldIndex === -1 || newIndex === -1) return;
-
-        const previous = accounts;
-        const newItems = arrayMove(accounts, oldIndex, newIndex);
-        setAccounts(newItems);
-
-        const res = await reorderVaultAccounts(newItems.map((item) => item.id));
-        if (res.revoked) {
-          await handleSessionRevoked(res.revoked.reason, res.revoked.message);
-          return;
-        }
-        if (!res.ok) {
-          setAccounts(previous);
-          showToast(res.error || 'Failed to save new order', 'error');
-        }
+  // Persist a drag-reorder (optimistic, rolls back on failure)
+  const handleReorder = useCallback(
+    async (newItems: VaultAccountCode[]) => {
+      const previous = accounts;
+      setAccounts(newItems);
+      const res = await reorderVaultAccounts(newItems.map((item) => item.id));
+      if (res.revoked) {
+        await handleSessionRevoked(res.revoked.reason, res.revoked.message);
+        return;
+      }
+      if (!res.ok) {
+        setAccounts(previous);
+        showToast(res.error || 'Failed to save new order', 'error');
       }
     },
     [accounts, handleSessionRevoked, showToast]
   );
-
-  const handleDragCancel = useCallback(() => {
-    setActiveDragId(null);
-  }, []);
-
-  const dropAnimationConfig = {
-    sideEffects: defaultDropAnimationSideEffects({
-      styles: {
-        active: {
-          opacity: '0.4',
-        },
-      },
-    }),
-  };
 
   // ── Auth Loading State ───────────────────────────────────────────────────
   if (authLoading) {
@@ -833,8 +917,6 @@ export default function App() {
       ? 'grid grid-cols-1 lg:grid-cols-2 gap-2.5'
       : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-4';
 
-  const draggedAccount = activeDragId ? accounts.find((a) => a.id === activeDragId) ?? null : null;
-
   // ── Main App (Authenticated Full-Width Workspace) ────────────────────────
   return (
     <MotionConfig reducedMotion="user">
@@ -858,18 +940,18 @@ export default function App() {
                     </h1>
                     <span
                       className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold border shrink-0 ${
-                        sseConnected
+                        realtimeConnected
                           ? 'bg-emerald-500/10 border-emerald-400/30 text-emerald-300'
                           : 'bg-slate-800/70 border-white/10 text-slate-400'
                       }`}
-                      title={sseConnected ? 'Connected to live session security stream' : 'Connecting...'}
+                      title={realtimeConnected ? 'Connected to live updates' : 'Connecting...'}
                     >
                       <span
                         className={`w-1.5 h-1.5 rounded-full ${
-                          sseConnected ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
+                          realtimeConnected ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
                         }`}
                       />
-                      {sseConnected ? 'Live' : 'Syncing'}
+                      {realtimeConnected ? 'Live' : 'Syncing'}
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-400 truncate leading-tight mt-0.5">
@@ -932,19 +1014,8 @@ export default function App() {
 
               {/* Right Action Toolbar */}
               <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                {/* Synchronized 30s Countdown Pill (Desktop) */}
                 {accounts.length > 0 && (
-                  <div
-                    className={`hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-mono tabular-nums ${
-                      globalIsLow
-                        ? 'bg-amber-500/12 border-amber-400/35 text-amber-300'
-                        : 'bg-white/[0.03] border-white/[0.07] text-slate-300'
-                    }`}
-                    title="Global 30-second TOTP refresh cycle"
-                  >
-                    <Clock size={12} className={globalIsLow ? 'text-amber-400' : 'text-emerald-400'} />
-                    <span>{String(globalTimeLeft).padStart(2, '0')}s</span>
-                  </div>
+                  <GlobalCountdownPill serverOffsetMs={serverOffsetMs} />
                 )}
 
                 {/* Grid / Compact View Toggle */}
@@ -1083,17 +1154,7 @@ export default function App() {
             )}
           </div>
 
-          {/* Global Synchronized 30s Progress Bar */}
-          <div className="h-[2px] w-full bg-white/[0.04] overflow-hidden">
-            <div
-              className={`h-full transition-[width,background-color] duration-200 ease-linear ${
-                globalIsLow
-                  ? 'bg-gradient-to-r from-amber-500 to-orange-400 shadow-[0_0_12px_rgba(245,158,11,0.7)]'
-                  : 'bg-gradient-to-r from-emerald-500 via-teal-400 to-cyan-400 shadow-[0_0_12px_rgba(16,185,129,0.55)]'
-              }`}
-              style={{ width: `${globalRemainingPct.toFixed(2)}%` }}
-            />
-          </div>
+          <GlobalProgressBar serverOffsetMs={serverOffsetMs} />
         </header>
 
         {/* Main Full-Width Vault Workspace */}
@@ -1119,9 +1180,7 @@ export default function App() {
 
               <div className="flex items-center gap-2 text-[11px] text-slate-400">
                 <span className="hidden sm:inline">Click any card to copy</span>
-                <span className="sm:hidden font-mono tabular-nums text-slate-300">
-                  Refreshes in {globalTimeLeft}s
-                </span>
+                <RefreshesIn serverOffsetMs={serverOffsetMs} />
               </div>
             </div>
           )}
@@ -1143,7 +1202,7 @@ export default function App() {
                     <AccountCard
                       key={account.id}
                       account={account}
-                      serverNowSec={serverNowSec}
+                      serverOffsetMs={serverOffsetMs}
                       viewMode={viewMode}
                       onDelete={handleDeleteAccount}
                       onExport={handleExportAccount}
@@ -1152,25 +1211,14 @@ export default function App() {
                   ))}
                 </div>
               ) : (
-                <DndContext
-                  sensors={sensors}
-                  collisionDetection={closestCenter}
-                  onDragStart={handleDragStart}
-                  onDragEnd={handleDragEnd}
-                  onDragCancel={handleDragCancel}
-                >
-                  <SortableContext
-                    items={accounts.map((a) => a.id)}
-                    strategy={
-                      viewMode === 'compact' ? verticalListSortingStrategy : rectSortingStrategy
-                    }
-                  >
+                <Suspense
+                  fallback={
                     <div className={gridClass}>
                       {accounts.map((account) => (
-                        <SortableAccountWrapper
+                        <AccountCard
                           key={account.id}
                           account={account}
-                          serverNowSec={serverNowSec}
+                          serverOffsetMs={serverOffsetMs}
                           viewMode={viewMode}
                           onDelete={handleDeleteAccount}
                           onExport={handleExportAccount}
@@ -1178,25 +1226,18 @@ export default function App() {
                         />
                       ))}
                     </div>
-                  </SortableContext>
-
-                  <DragOverlay dropAnimation={dropAnimationConfig}>
-                    {draggedAccount ? (
-                      <div className="shadow-2xl ring-2 ring-emerald-400/60 rounded-2xl scale-[1.02] cursor-grabbing">
-                        <AccountCard
-                          account={draggedAccount}
-                          serverNowSec={serverNowSec}
-                          viewMode={viewMode}
-                          onDelete={handleDeleteAccount}
-                          onExport={handleExportAccount}
-                          readOnly={isReadOnly}
-                          dragListeners={null}
-                          dragAttributes={null}
-                        />
-                      </div>
-                    ) : null}
-                  </DragOverlay>
-                </DndContext>
+                  }
+                >
+                  <SortableAccountGrid
+                    accounts={accounts}
+                    serverOffsetMs={serverOffsetMs}
+                    viewMode={viewMode}
+                    gridClass={gridClass}
+                    onDelete={handleDeleteAccount}
+                    onExport={handleExportAccount}
+                    onReorder={handleReorder}
+                  />
+                </Suspense>
               )}
 
               {filteredAccounts.length === 0 && searchQuery && (
@@ -1318,6 +1359,20 @@ export default function App() {
             <AddAccountModal onAdd={handleAddAccount} onClose={() => setShowAddModal(false)} />
           )}
         </AnimatePresence>
+
+        {/* Idle pause overlay — codes stop refreshing after 10 min idle */}
+        {isIdle && accounts.length > 0 && (
+          <div className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm flex items-center justify-center p-6">
+            <div className="text-center max-w-sm">
+              <Pause size={28} className="text-amber-400 mx-auto mb-3" />
+              <p className="text-white font-semibold">Codes paused</p>
+              <p className="text-sm text-slate-400 mt-1">
+                Refreshing stopped after 10 minutes idle to save quota.
+                Click or press any key to resume with fresh codes.
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* Toast */}
         <AnimatePresence>

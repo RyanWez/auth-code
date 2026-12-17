@@ -34,6 +34,7 @@ export interface SafeOTPCodeAccount {
   type: 'totp' | 'hotp';
   period: number;
   code: string;
+  nextCode?: string;
   timeLeft: number;
 }
 
@@ -71,28 +72,55 @@ function getMasterKeySecret(): string {
   return secret;
 }
 
+// PBKDF2 (100k iterations) is the expensive part of every vault read.
+// The vault blob's salt only changes when the vault is rewritten, so cache
+// derived keys in isolate memory keyed by a hash of passphrase+salt.
+// Bounded to a few entries; a cold isolate simply derives once again.
+const derivedKeyCache = new Map<string, Promise<CryptoKey>>();
+const DERIVED_KEY_CACHE_MAX = 4;
+
 async function deriveAesKey(passphrase: string, salt: Uint8Array): Promise<CryptoKey> {
   const encoder = new TextEncoder();
-  const keyMaterial = await crypto.subtle.importKey(
-    'raw',
-    encoder.encode(passphrase),
-    'PBKDF2',
-    false,
-    ['deriveKey']
+  const fingerprint = new Uint8Array(
+    await crypto.subtle.digest(
+      'SHA-256',
+      encoder.encode(`${passphrase}:${uint8ToBase64(salt)}`)
+    )
   );
+  const cacheKey = uint8ToBase64(fingerprint);
 
-  return crypto.subtle.deriveKey(
-    {
-      name: 'PBKDF2',
-      salt: salt as BufferSource,
-      iterations: PBKDF2_ITERATIONS,
-      hash: 'SHA-256',
-    },
-    keyMaterial,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt', 'decrypt']
-  );
+  const cached = derivedKeyCache.get(cacheKey);
+  if (cached) return cached;
+
+  const pending = (async () => {
+    const keyMaterial = await crypto.subtle.importKey(
+      'raw',
+      encoder.encode(passphrase),
+      'PBKDF2',
+      false,
+      ['deriveKey']
+    );
+    return crypto.subtle.deriveKey(
+      {
+        name: 'PBKDF2',
+        salt: salt as BufferSource,
+        iterations: PBKDF2_ITERATIONS,
+        hash: 'SHA-256',
+      },
+      keyMaterial,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt']
+    );
+  })();
+
+  if (derivedKeyCache.size >= DERIVED_KEY_CACHE_MAX) {
+    const oldest = derivedKeyCache.keys().next().value;
+    if (oldest) derivedKeyCache.delete(oldest);
+  }
+  derivedKeyCache.set(cacheKey, pending);
+  pending.catch(() => derivedKeyCache.delete(cacheKey));
+  return pending;
 }
 
 export async function encryptVaultAccounts(accounts: StoredOTPAccount[]): Promise<string> {

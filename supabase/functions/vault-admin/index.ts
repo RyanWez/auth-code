@@ -2,7 +2,7 @@ import {
   getCorsHeaders,
   jsonResponse,
   requireSuperAdmin,
-  recordUserSession,
+  recordUserSessionThrottled,
 } from '../_shared/adminAuth.ts';
 import {
   decryptVaultAccounts,
@@ -78,8 +78,8 @@ Deno.serve(async (req: Request) => {
     return errorResponse!;
   }
 
-  const { caller, serviceClient, ip, userAgent } = context;
-  recordUserSession(serviceClient, caller.id, ip, userAgent, true);
+  const { profile, serviceClient, ip, userAgent } = context;
+  void recordUserSessionThrottled(serviceClient, profile, ip, userAgent);
 
   let body: {
     action?: unknown;

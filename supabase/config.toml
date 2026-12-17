@@ -12,6 +12,3 @@ verify_jwt = true
 
 [functions.vault-admin]
 verify_jwt = true
-
-[functions.session-events]
-verify_jwt = true

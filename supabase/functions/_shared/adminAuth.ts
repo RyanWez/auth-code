@@ -197,6 +197,28 @@ export async function recordUserSession(
   }
 }
 
+const SESSION_RECORD_THROTTLE_MS = 5 * 60_000;
+
+/**
+ * Records IP/session activity at most once per 5 minutes per user.
+ * Uses the profile row already loaded by requireActiveSession, so the
+ * throttle check costs no extra query. Previously every vault-codes call,
+ * SSE reconnect and 15s heartbeat wrote two rows, which (together with the
+ * Realtime publication on `profiles`) burned through the Free-plan quotas.
+ */
+export async function recordUserSessionThrottled(
+  serviceClient: SupabaseClient,
+  profile: Pick<ProfileRecord, 'id' | 'last_ip' | 'last_seen_at'>,
+  ip: string,
+  userAgent: string
+): Promise<void> {
+  const lastSeenMs = profile.last_seen_at ? Date.parse(profile.last_seen_at) : 0;
+  if (profile.last_ip === ip && Date.now() - lastSeenMs < SESSION_RECORD_THROTTLE_MS) {
+    return;
+  }
+  await recordUserSession(serviceClient, profile.id, ip, userAgent, true);
+}
+
 export interface ActiveSessionContext {
   caller: User;
   profile: ProfileRecord;
