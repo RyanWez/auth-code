@@ -1,7 +1,8 @@
 export type BackgroundPresetId =
   | 'none'
   | 'frond-burst'
-  | 'cursor-ring-field';
+  | 'cursor-ring-field'
+  | 'snowfall';
 
 export type BackgroundIntensity = 'subtle' | 'balanced' | 'vivid';
 
@@ -55,6 +56,16 @@ export const BACKGROUND_PRESETS: BackgroundPresetMeta[] = [
     badge: 'OriginKit GPGPU',
     accentFrom: '#00ffda',
     accentTo: '#fff500',
+  },
+  {
+    id: 'snowfall',
+    name: 'Snowfall',
+    originKitName: 'snowfall',
+    tagline: 'Official OriginKit Canvas',
+    description: 'Dense gentle snowfall with per-flake wind drift over the winter-dark canvas.',
+    badge: 'OriginKit Canvas',
+    accentFrom: '#7dd3fc',
+    accentTo: '#ffffff',
   },
 ];
 

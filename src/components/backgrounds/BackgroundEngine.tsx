@@ -8,6 +8,7 @@ import {
 // Lazy-load ONLY the currently active official OriginKit WebGL component
 const OriginKitFrondBurst = lazy(() => import('../originkit/ui/frond-burst'));
 const OriginKitCursorRingField = lazy(() => import('../originkit/ui/cursor-ring-field'));
+const OriginKitSnowfall = lazy(() => import('../originkit/ui/snowfall'));
 
 const CURSOR_RING_COLORS = ['#00FFDA', '#FFF500', '#000000', '#9C2626'];
 const CURSOR_RING_CONFIG = {
@@ -88,6 +89,22 @@ export default function BackgroundEngine({ settings, paused }: BackgroundEngineP
             cameraDistance={160}
             ring={CURSOR_RING_CONFIG}
             style={CURSOR_RING_STYLE}
+          />
+        );
+      case 'snowfall':
+        return (
+          <OriginKitSnowfall
+            count={isMobile ? 260 : 520}
+            speedMin={effectivePaused ? 0 : 0.5}
+            speedMax={effectivePaused ? 0 : 1.8}
+            wind={effectivePaused ? 0 : -0.25}
+            windVariation={0.7}
+            sizeMin={0.6}
+            sizeMax={2.6}
+            opacityMin={25}
+            opacityMax={85}
+            color="#eaf4ff"
+            style={{ width: '100%', height: '100%' }}
           />
         );
       case 'none':
